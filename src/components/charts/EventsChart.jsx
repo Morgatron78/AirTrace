@@ -111,8 +111,19 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
     if (items.length === 1) return EVENT_COLOR[items[0].type]
     const counts = {}
     for (const it of items) counts[it.type] = (counts[it.type] || 0) + 1
-    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0]
-    return EVENT_COLOR[top]
+    const entries = Object.entries(counts).sort((a, b) => b[1] - a[1])
+    // AIRTRACE-FIX: confirmed live — a cluster that's genuinely one of
+    // each type (or any other even split) has no real majority to show
+    // as a single color, but the old code always picked one anyway
+    // (ties broken by whichever type happened to occur first in time —
+    // deterministic, not actually "random", but still presented as if
+    // it meant something). A 2-1 split at least reflects a real
+    // plurality; a tie reflects nothing, so it gets a neutral color
+    // instead of a false one, matching the same "don't assert a
+    // pattern that isn't there" rule the rest of the app already
+    // follows elsewhere.
+    const tied = entries.length > 1 && entries[0][1] === entries[1][1]
+    return tied ? T.muted : EVENT_COLOR[entries[0][0]]
   }
   function handleClusterClick(c) {
     if (c.items.length === 1) {
