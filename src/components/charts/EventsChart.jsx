@@ -1,4 +1,4 @@
-import { useState, useRef } from 'react'
+import { useState, useRef, Fragment } from 'react'
 import { ZoomOut, Maximize2, MoreHorizontal, Info, HeartPulse, Droplet } from 'lucide-react'
 import { T, C, SEV } from '../../constants/theme'
 import { formatClock } from '../../utils/dates'
@@ -68,6 +68,15 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
   const w = big ? 800 : 300, h = big ? 200 : 96
   const dotR = big ? 7 : 6
   const clusterPx = big ? 22 : 15
+  // AIRTRACE-FEATURE: a group this small (confirmed live: a real "3"
+  // badge turned out to be one Obstructive + one Central + one Hypopnea,
+  // with no way to tell from the badge alone) gets shown as every real
+  // member stacked at its own true position and color instead of one
+  // averaged, singly-colored dot — see the approved stacking mockup and
+  // [[airtrace-waveform-insights-triage]]. Only a genuinely dense burst
+  // beyond this count still falls back to the grouped dot + count badge
+  // below, since there's only so much lane height to stack into.
+  const STACK_LIMIT = 4
 
   const sorted = (events || [])
     .filter((e) => e.x >= winStartFrac && e.x <= winEndFrac)
@@ -125,18 +134,20 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
     const tied = entries.length > 1 && entries[0][1] === entries[1][1]
     return tied ? T.muted : EVENT_COLOR[entries[0][0]]
   }
+  // Unambiguous — exactly one event, so alongside the usual type/time
+  // popover this is also the point where a caller can drill every other
+  // channel to this same moment (Individual channels' own "Sync zoom"
+  // state, driven from DrillDownScreen). Shared by a genuinely isolated
+  // dot and by each individually-stacked member of a small group below —
+  // both cases are just as unambiguous as each other.
+  function handleSingleClick(item) {
+    setOpenCluster({ px: item.px, items: [item] })
+    setAnalysisShown({})
+    onSelectEvent?.(item)
+  }
   function handleClusterClick(c) {
     if (c.items.length === 1) {
-      // Unambiguous — exactly one event, so alongside the usual
-      // type/time popover this is also the point where a caller can
-      // drill every other channel to this same moment (Individual
-      // channels' own "Sync zoom" state, driven from DrillDownScreen).
-      // Deliberately not fired for a still-overlapping cluster at
-      // deepest zoom (the branch below) — several events seconds apart
-      // is still genuinely ambiguous about which one is meant.
-      setOpenCluster(c)
-      setAnalysisShown({})
-      onSelectEvent?.(c.items[0])
+      handleSingleClick(c.items[0])
       return
     }
     if (atDeepestZoom) {
@@ -201,6 +212,27 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
             No events in view
           </div>
         ) : clusters.map((c, i) => {
+          if (c.items.length > 1 && c.items.length <= STACK_LIMIT) {
+            // Small enough to show every real member — see STACK_LIMIT's
+            // own comment above. Each one sits at its own true px (never
+            // averaged) with a vertical offset only to keep them from
+            // overlapping on screen; tapping one goes straight to its own
+            // popover, no zoom-in step first.
+            const n = c.items.length
+            const stackGap = dotR * 2 + 3
+            return (
+              <Fragment key={i}>
+                {c.items.map((item, j) => (
+                  <div key={j} onPointerDown={(ev) => ev.stopPropagation()} onClick={() => handleSingleClick(item)}
+                    style={{
+                      position: 'absolute', left: `${(item.px / w) * 100}%`, top: `calc(50% + ${(j - (n - 1) / 2) * stackGap}px)`, cursor: 'pointer',
+                      transform: 'translate(-50%, -50%)', width: dotR * 2, height: dotR * 2, borderRadius: '50%',
+                      background: EVENT_COLOR[item.type], border: `1.5px solid ${T.surface}`,
+                    }} />
+                ))}
+              </Fragment>
+            )
+          }
           const single = c.items.length === 1
           const r = single ? dotR : dotR + 4
           return (
