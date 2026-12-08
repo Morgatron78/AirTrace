@@ -136,10 +136,34 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
     // Zoom in centered on the cluster — same "jump to the deepest preset"
     // behavior as tapping a dot elsewhere, just centered on a group mean
     // rather than one event's own timestamp.
-    const centerFrac = winStartFrac + (c.px / w) * winLen
-    const targetZoom = ZOOM_PRESETS[ZOOM_PRESETS.length - 1]
+    //
+    // AIRTRACE-FIX: confirmed live — clusterPx (how close two events need
+    // to be to merge into one dot, tuned per render width: 15px/300 here,
+    // 22px/800 in the fullscreen "big" view) and the deepest zoom preset's
+    // own width (~4-5 real minutes, tuned for "a scored event is typically
+    // 10-30s") were never the same threshold and were never meant to be —
+    // a legitimately merged cluster (correctly within clusterPx at this
+    // render's resolution, after the running-average drift fix above) can
+    // still span more real time than the fixed deepest-zoom window can
+    // show at once. The compact view's narrower 300px canvas merges two
+    // events ~17 real minutes apart into one dot (a gap invisible at that
+    // resolution), while the same two events separate into their own dots
+    // in the wider 800px fullscreen view — both correct for their own
+    // resolution. But zooming the compact view's merged cluster straight
+    // to the fixed ~4-5 minute deepest preset, centered on the group mean,
+    // landed in the real gap between the two events, finding neither.
+    // targetZoom now widens to whatever the cluster's own real members
+    // actually need (their real x-fraction span, not their on-screen
+    // pixel span, so it's correct regardless of the current zoom/pan),
+    // with 40% padding so members don't sit flush against the window's
+    // own edges — the deepest preset stays the floor for a genuinely
+    // tight cluster, never making an already-fine case worse.
+    const memberXs = c.items.map((it) => it.x)
+    const spanFrac = Math.max(...memberXs) - Math.min(...memberXs)
+    const midFrac = (Math.max(...memberXs) + Math.min(...memberXs)) / 2
+    const targetZoom = Math.min(1, Math.max(ZOOM_PRESETS[ZOOM_PRESETS.length - 1], spanFrac * 1.4))
     const maxStartT = Math.max(0, 1 - targetZoom)
-    const desired = centerFrac - targetZoom / 2
+    const desired = midFrac - targetZoom / 2
     const clamped = Math.max(0, Math.min(maxStartT, desired))
     setZoom(targetZoom)
     setPanStart(maxStartT > 0 ? clamped / maxStartT : 0)
