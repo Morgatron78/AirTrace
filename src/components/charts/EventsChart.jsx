@@ -73,14 +73,31 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
     .filter((e) => e.x >= winStartFrac && e.x <= winEndFrac)
     .map((e) => ({ ...e, px: ((e.x - winStartFrac) / winLen) * w }))
   // Sequential proximity clustering — events arrive pre-sorted by time
-  // (parseNight.js), so a single left-to-right pass grouping anything
-  // within clusterPx of the running cluster center is enough; re-clusters
+  // (parseNight.js), so a single left-to-right pass is enough; re-clusters
   // fresh on every render, so panning/zooming naturally re-separates
   // clusters as their on-screen spacing grows.
+  //
+  // AIRTRACE-FIX: confirmed live — membership used to compare each new
+  // event against the cluster's own running average (`last.px`, which
+  // shifts as members are added), not a fixed point. That lets a chain of
+  // events each individually under clusterPx from the *current* average
+  // merge into one cluster whose total span is far wider than clusterPx —
+  // real events only a few minutes apart in actual time could end up
+  // dozens of minutes apart inside the same "cluster," with the average
+  // landing in genuinely empty space between them. Tapping that cluster
+  // zoomed to its average position and found nothing there (the deepest
+  // zoom preset is only a ~4-5 minute window — far narrower than the
+  // drifted cluster's real span), with no way to ever reach the real
+  // events at all. Anchoring membership to the *first* item in the
+  // cluster instead bounds every member to within clusterPx of that one
+  // fixed point, which — since events arrive sorted by time, so px only
+  // increases — also bounds the cluster's total span to under clusterPx.
+  // The running average (`last.px`) is kept only for the dot's own visual
+  // center; it's representative now that real span is bounded.
   const clusters = []
   for (const e of sorted) {
     const last = clusters[clusters.length - 1]
-    if (last && e.px - last.px < clusterPx) {
+    if (last && e.px - last.items[0].px < clusterPx) {
       last.items.push(e)
       last.px = (last.px * (last.items.length - 1) + e.px) / last.items.length
     } else {
