@@ -27,7 +27,22 @@ export function formatDurationSec(totalSec) {
 export function formatClock(hourFloat) {
   const h24 = ((hourFloat % 24) + 24) % 24
   const h = Math.floor(h24)
-  const m = Math.round((h24 - h) * 60)
+  // AIRTRACE-FIX: confirmed live — Math.round() pushed any time ≥30s past
+  // the minute into the *next* minute (e.g. a real 3:53:39 event showed
+  // as "3:54 AM"), inconsistent with how a clock actually reads (3:54
+  // means you're inside that minute, not 21 seconds from it) and with
+  // this chart's own axis labels, which only ever feed in exact whole
+  // minutes so rounding vs. truncating never showed a difference there —
+  // only real fractional-second values like an event's own timestamp
+  // exposed it. Math.floor() also sidesteps a second latent bug: a value
+  // within a few hundredths of the next minute (e.g. 59.996) could round
+  // all the way up to a literal "60", an invalid minute display.
+  // +1e-9 guards against float imprecision landing a genuine whole-minute
+  // value (e.g. 5/60) a hair under its own integer (4.9999999999999996),
+  // which plain floor() would wrongly truncate down to the minute before -
+  // confirmed by testing this fix against exact-minute inputs, not just
+  // the fractional-second case it was written for.
+  const m = Math.floor((h24 - h) * 60 + 1e-9)
   const ampm = h < 12 ? 'AM' : 'PM'
   let h12 = h % 12
   if (h12 === 0) h12 = 12
