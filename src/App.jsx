@@ -298,7 +298,8 @@ export default function App() {
       <div key={resolvedTheme} style={{ minHeight: '100vh', width: '100%', background: T.bg, display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '0 18px', boxSizing: 'border-box' }}>
         <div style={{ maxWidth: 448, margin: '0 auto', width: '100%' }}>
           <NavCard icon={Upload} dot={`linear-gradient(135deg,${C.blue},${C.purple})`}
-            title="Import your CPAP data" subtitle="Plug in your SD card to get started"
+            title="Import your CPAP data"
+            subtitle={oneDriveSyncEnabled ? 'Checking OneDrive for your first automatic sync — or tap to import manually' : 'Plug in your SD card to get started'}
             onClick={() => setShowImport(true)} />
         </div>
       </div>

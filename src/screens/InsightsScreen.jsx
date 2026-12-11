@@ -231,11 +231,11 @@ export function InsightsScreen({ nights, onOpenReport, onNavigate, onSelectNight
       <Troubleshooter nights={nights} equipment={equipment} />
       {worsening && (
         <NavCard icon={TrendingUp} dot={`linear-gradient(135deg,${C.orange},${C.red})`} title="Trending in the wrong direction"
-          subtitle={`AHI up ${Math.abs(trajDiff)}% over this window — worth a closer look at what's changed recently`} onClick={() => onNavigate('trends')} />
+          subtitle={`AHI up ${Math.abs(trajDiff)}% over the last ${secondHalf.length} nights vs the ${firstHalf.length} before — worth a closer look at what's changed recently`} onClick={() => onNavigate('trends')} />
       )}
       {improving && (
         <NavCard icon={Trophy} dot={`linear-gradient(135deg,${C.blue},${SEV.good})`} title="Trending in the right direction"
-          subtitle={`AHI down ${Math.abs(trajDiff)}% over this window — whatever you're doing, keep it up`} onClick={() => onNavigate('trends')} />
+          subtitle={`AHI down ${Math.abs(trajDiff)}% over the last ${secondHalf.length} nights vs the ${firstHalf.length} before — whatever you're doing, keep it up`} onClick={() => onNavigate('trends')} />
       )}
       {leakUp && (
         <NavCard icon={TriangleAlert} dot={`linear-gradient(135deg,${C.orange},${C.red})`} title="Leak trending up"

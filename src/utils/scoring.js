@@ -248,7 +248,7 @@ export function getPrimaryInsight(nights, targets, equipment, lastBackupExport, 
     return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Mask seal rated poor last night', subtitle: 'Worth checking cushion fit and headgear tension', target: 'night' }
   }
   if (trajDiff > 5) {
-    return { icon: TrendingUp, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Trending in the wrong direction', subtitle: `AHI up ${Math.abs(trajDiff)}% over this window — worth a closer look`, target: 'trends' }
+    return { icon: TrendingUp, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Trending in the wrong direction', subtitle: `AHI up ${Math.abs(trajDiff)}% over the last ${secondHalf.length} nights vs the ${firstHalf.length} before — worth a closer look`, target: 'trends' }
   }
   if (leakUp) {
     return {
@@ -295,7 +295,7 @@ export function getPrimaryInsight(nights, targets, equipment, lastBackupExport, 
     }
   }
   if (trajDiff < -5) {
-    return { icon: Trophy, dot: `linear-gradient(135deg,${C.blue},${SEV.good})`, title: 'Trending in the right direction', subtitle: `AHI down ${Math.abs(trajDiff)}% over this window — keep it up`, target: 'trends' }
+    return { icon: Trophy, dot: `linear-gradient(135deg,${C.blue},${SEV.good})`, title: 'Trending in the right direction', subtitle: `AHI down ${Math.abs(trajDiff)}% over the last ${secondHalf.length} nights vs the ${firstHalf.length} before — keep it up`, target: 'trends' }
   }
   return { icon: Sparkles, dot: `linear-gradient(135deg,${C.blue},${C.purple})`, title: 'Nothing urgent right now', subtitle: 'Check Insights for the full picture', target: 'insights' }
 }
