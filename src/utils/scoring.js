@@ -1,7 +1,7 @@
 import { TrendingUp, TriangleAlert, Trophy, Sparkles, RefreshCw, Droplets, Wind, Upload, Download } from 'lucide-react'
 import { C, SEV, T } from '../constants/theme'
 import { daysAgo, formatDuration } from './dates'
-import { isOverdue, isApproaching, filterIntervalDays } from './nagLogic.js'
+import { isOverdue, isApproaching, filterIntervalDays, ahiTrend } from './nagLogic.js'
 
 // Several real machine settings (STR.edf's S.C.Press, S.RampEnable, etc —
 // see parseSummaries.js) aren't fixed constants — they genuinely change
@@ -188,10 +188,6 @@ export function freezesUsedThisMonth(nights, targets) {
 // The single most relevant thing to surface right now — used for Today's
 // proactive banner. Insights itself shows the fuller list.
 export function getPrimaryInsight(nights, targets, equipment, lastBackupExport, lastOneDriveBackupPush) {
-  const avgUsed = (arr, k) => {
-    const used = arr.filter((n) => !n.noUsage)
-    return used.length ? used.reduce((s, n) => s + n[k], 0) / used.length : 0
-  }
   const last = nights[nights.length - 1]
   // Same two fixes as InsightsScreen.jsx's own copies of this exact
   // logic (a separate implementation here, never got the same pass):
@@ -200,21 +196,21 @@ export function getPrimaryInsight(nights, targets, equipment, lastBackupExport, 
   // front made the non-decreasing check trivially true forever after.
   const last4Used = nights.filter((n) => !n.noUsage).slice(-4)
   const leakUp = last4Used.length === 4 && last4Used.every((n, i) => i === 0 || n.leak >= last4Used[i - 1].leak - 1)
-  // Trajectory: recent window (last ~60 nights) split in half, not the
-  // entire import history — "this window"/"recently" in the banner text
-  // below means recently, not "the first half of 18 months of history
-  // vs the second". avgUsed (not a plain avg) so no-usage nights' zeroed
-  // AHI doesn't drag either half down.
-  const recentWindow = nights.slice(-60)
-  const half = Math.floor(recentWindow.length / 2)
-  const firstHalf = recentWindow.slice(0, half), secondHalf = recentWindow.slice(half)
-  const firstHalfAhi = avgUsed(firstHalf, 'ahi')
-  // Same minimum-sample guard Trends already has for this identical
-  // comparison (its own MIN_HALF_FOR_TREND) — a newer user with only a
-  // handful of nights imported would otherwise get a confident "trending
-  // in the wrong direction" banner off a 2-3-night half, indistinguishable
-  // from ordinary noise at that size.
-  const trajDiff = half >= 6 && firstHalfAhi ? Math.round(((avgUsed(secondHalf, 'ahi') - firstHalfAhi) / firstHalfAhi) * 100) : 0
+  // Trajectory: this used to be its own inline 60-night-window/half split,
+  // completely independent of what tapping the resulting banner's "trends"
+  // target would then show — confirmed live as a real, user-visible
+  // contradiction (this banner said AHI up 32%, the Trends screen it links
+  // to said AHI down 49%, because they were two different computations
+  // over two different windows). Trends' own default view (Month: last 30
+  // nights, split 15/15) is exactly what the 'trends' target lands on, so
+  // using that same window and the same shared ahiTrend (nagLogic.js) —
+  // already used by TrendsScreen and the weekly push for this identical
+  // reason — means this banner can never again tell a different story
+  // than the screen it sends you to.
+  const monthWindow = nights.slice(-30)
+  const monthHalf = Math.floor(monthWindow.length / 2)
+  const monthFirstHalf = monthWindow.slice(0, monthHalf), monthSecondHalf = monthWindow.slice(monthHalf)
+  const { diffPct: trajDiff } = ahiTrend(monthFirstHalf, monthSecondHalf)
   const cushionDays = daysAgo(equipment.cushionChanged)
   const headgearDays = daysAgo(equipment.headgearWashed)
   const filterDays = daysAgo(equipment.filterChanged)
@@ -247,8 +243,8 @@ export function getPrimaryInsight(nights, targets, equipment, lastBackupExport, 
   if (isConcern('seal', last, targets)) {
     return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Mask seal rated poor last night', subtitle: 'Worth checking cushion fit and headgear tension', target: 'night' }
   }
-  if (trajDiff > 5) {
-    return { icon: TrendingUp, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Trending in the wrong direction', subtitle: `AHI up ${Math.abs(trajDiff)}% over the last ${secondHalf.length} nights vs the ${firstHalf.length} before — worth a closer look`, target: 'trends' }
+  if (trajDiff > 8) {
+    return { icon: TrendingUp, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Trending in the wrong direction', subtitle: `AHI up ${Math.abs(trajDiff)}% over the last ${monthSecondHalf.length} nights vs the ${monthFirstHalf.length} before — worth a closer look`, target: 'trends' }
   }
   if (leakUp) {
     return {
@@ -294,8 +290,8 @@ export function getPrimaryInsight(nights, targets, equipment, lastBackupExport, 
       subtitle: lastBackup ? `${daysAgo(lastBackup)} days since your last backup` : "You haven't backed up your data yet", target: 'settings',
     }
   }
-  if (trajDiff < -5) {
-    return { icon: Trophy, dot: `linear-gradient(135deg,${C.blue},${SEV.good})`, title: 'Trending in the right direction', subtitle: `AHI down ${Math.abs(trajDiff)}% over the last ${secondHalf.length} nights vs the ${firstHalf.length} before — keep it up`, target: 'trends' }
+  if (trajDiff < -8) {
+    return { icon: Trophy, dot: `linear-gradient(135deg,${C.blue},${SEV.good})`, title: 'Trending in the right direction', subtitle: `AHI down ${Math.abs(trajDiff)}% over the last ${monthSecondHalf.length} nights vs the ${monthFirstHalf.length} before — keep it up`, target: 'trends' }
   }
   return { icon: Sparkles, dot: `linear-gradient(135deg,${C.blue},${C.purple})`, title: 'Nothing urgent right now', subtitle: 'Check Insights for the full picture', target: 'insights' }
 }

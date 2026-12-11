@@ -5,6 +5,7 @@ import { EQUIPMENT } from '../constants/equipment'
 import { TAG_LABEL, TAG_ICON, TAG_GRADIENT, AUTO_TAGS } from '../constants/tags'
 import { daysAgo, formatDuration } from '../utils/dates'
 import { currentSetPressure, nightsForExtremes } from '../utils/scoring'
+import { ahiTrend } from '../utils/nagLogic.js'
 import { CardTitle } from '../components/CardTitle'
 import { NavCard } from '../components/NavCard'
 
@@ -178,21 +179,22 @@ export function InsightsScreen({ nights, onOpenReport, onNavigate, onSelectNight
     return { grade, diff, n: withGrade.length }
   }).filter(Boolean)
 
-  // Trajectory: recent window (last ~60 nights), first half vs second —
-  // "recently" in this card's own copy means recently, not "the first
-  // half of your entire import history vs the second", which a plain
-  // nights.length/2 split silently became for anyone with months of
-  // history (their "first half" could be the better part of a year ago).
-  const recentWindow = nights.slice(-60)
-  const half = Math.floor(recentWindow.length / 2)
-  const firstHalf = recentWindow.slice(0, half), secondHalf = recentWindow.slice(half)
-  const firstHalfAhi = avgUsed(firstHalf, 'ahi')
-  // Same minimum-sample guard Trends' own equivalent comparison already
-  // has (its MIN_HALF_FOR_TREND) — without it, a newer user with only a
-  // handful of nights imported gets a confident "trending" card off a
-  // 2-3-night half, indistinguishable from ordinary noise at that size.
-  const trajDiff = half >= 6 && firstHalfAhi ? Math.round(((avgUsed(secondHalf, 'ahi') - firstHalfAhi) / firstHalfAhi) * 100) : 0
-  const improving = trajDiff < -5, worsening = trajDiff > 5
+  // Trajectory: this used to be its own inline 60-night-window/half split,
+  // independent of what tapping the resulting card's "trends" target
+  // would then show — confirmed live as a real, user-visible contradiction
+  // (this card said AHI up X%, Trends' own Month view said AHI down Y%,
+  // because they were two different computations over two different
+  // windows). Trends' own default view (Month: last 30 nights, split
+  // 15/15) is exactly what the 'trends' target lands on, so using that
+  // same window and the same shared ahiTrend (nagLogic.js) — already used
+  // by TrendsScreen and the weekly push for this identical reason — means
+  // this card can never again tell a different story than the screen it
+  // sends you to.
+  const monthWindow = nights.slice(-30)
+  const monthHalf = Math.floor(monthWindow.length / 2)
+  const monthFirstHalf = monthWindow.slice(0, monthHalf), monthSecondHalf = monthWindow.slice(monthHalf)
+  const { diffPct: trajDiff } = ahiTrend(monthFirstHalf, monthSecondHalf)
+  const improving = trajDiff < -8, worsening = trajDiff > 8
 
   // Combined-tag effect, generalized: every pairwise combination of the
   // 6 tags (5 logged + auto-detected Late start — a logged behavior
@@ -231,11 +233,11 @@ export function InsightsScreen({ nights, onOpenReport, onNavigate, onSelectNight
       <Troubleshooter nights={nights} equipment={equipment} />
       {worsening && (
         <NavCard icon={TrendingUp} dot={`linear-gradient(135deg,${C.orange},${C.red})`} title="Trending in the wrong direction"
-          subtitle={`AHI up ${Math.abs(trajDiff)}% over the last ${secondHalf.length} nights vs the ${firstHalf.length} before — worth a closer look at what's changed recently`} onClick={() => onNavigate('trends')} />
+          subtitle={`AHI up ${Math.abs(trajDiff)}% over the last ${monthSecondHalf.length} nights vs the ${monthFirstHalf.length} before — worth a closer look at what's changed recently`} onClick={() => onNavigate('trends')} />
       )}
       {improving && (
         <NavCard icon={Trophy} dot={`linear-gradient(135deg,${C.blue},${SEV.good})`} title="Trending in the right direction"
-          subtitle={`AHI down ${Math.abs(trajDiff)}% over the last ${secondHalf.length} nights vs the ${firstHalf.length} before — whatever you're doing, keep it up`} onClick={() => onNavigate('trends')} />
+          subtitle={`AHI down ${Math.abs(trajDiff)}% over the last ${monthSecondHalf.length} nights vs the ${monthFirstHalf.length} before — whatever you're doing, keep it up`} onClick={() => onNavigate('trends')} />
       )}
       {leakUp && (
         <NavCard icon={TriangleAlert} dot={`linear-gradient(135deg,${C.orange},${C.red})`} title="Leak trending up"
