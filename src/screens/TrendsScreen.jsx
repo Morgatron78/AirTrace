@@ -89,7 +89,16 @@ export function TrendsScreen({ nights, onSelectNight, targets, profile, weightUn
     const used = arr.filter((n) => !n.noUsage)
     return used.length ? used.reduce((s, n) => s + n[k], 0) / used.length : 0
   }
-  const pct = (a, b) => Math.round(((a - b) / b) * 100)
+  // A zero baseline (e.g. a previous period with a genuinely flat 0 L/min
+  // leak, or 0% compliance) divided straight into (a-b)/b produced NaN —
+  // confirmed live: "Avg leak -NaN%" shown to the user, from a perfectly
+  // ordinary 0 L/min previous-period average, not an edge case. No real
+  // change from a zero baseline is 0%; a genuine rise FROM zero has no
+  // meaningful percentage at all (dividing by the zero it rose from), so
+  // that case is undefined rather than Infinity — StatRow already hides
+  // an undefined delta cleanly, the same path prevPeriod.length ? ... :
+  // undefined above already relies on.
+  const pct = (a, b) => (b ? Math.round(((a - b) / b) * 100) : a === b ? 0 : undefined)
   const complianceOf = (arr) => (arr.length ? Math.round((arr.filter((n) => n.usage >= targets.usage).length / arr.length) * 100) : 0)
   const compliance = complianceOf(data)
   const noUsageCount = data.filter((n) => n.noUsage).length
