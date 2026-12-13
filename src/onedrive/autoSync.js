@@ -155,7 +155,35 @@ async function syncHealthDataFromOneDrive(oneDriveBasePath) {
   }
 }
 
-export async function maybeAutoSyncFromOneDrive({ oneDriveSyncEnabled, oneDriveBasePath }) {
+// AIRTRACE-FIX: two near-simultaneous callers (App.jsx's mount effect and
+// an almost-immediate 'visibilitychange' to 'visible' - genuinely possible
+// on an iOS Home Screen PWA cold launch, where the page can briefly render
+// hidden before the OS reports it visible) used to each run this whole
+// function concurrently, with nothing stopping them. Confirmed live as a
+// real, user-visible bug: one call's runImportPipeline genuinely added a
+// night (upsertDetail succeeded, the real data is there permanently), but
+// the OTHER call's own completion - finding nothing new, since the first
+// had already added it by the time its getExistingDetailDates() ran - did
+// its own read-modify-write of the importHistory/lastImport meta keys
+// (getMeta/setMeta in meta.js are plain independent ops, no transaction
+// spanning the pair) using a STALE copy read before the first call's write
+// landed. Whichever finished last silently overwrote the other's history
+// entry outright - the genuinely successful "1 night added" record simply
+// never existed in the persisted history, even though the import itself
+// had fully succeeded. No error, no data loss, just a permanently wrong
+// Import History. Fixing the history write to be atomic would still leave
+// two full OneDrive fetches/parses racing each other for no reason - this
+// instead makes concurrent callers share the exact same in-flight attempt,
+// which removes the race by construction rather than patching around its
+// one observed symptom.
+let inFlightAutoSync = null
+export function maybeAutoSyncFromOneDrive(args) {
+  if (inFlightAutoSync) return inFlightAutoSync
+  inFlightAutoSync = runAutoSync(args).finally(() => { inFlightAutoSync = null })
+  return inFlightAutoSync
+}
+
+async function runAutoSync({ oneDriveSyncEnabled, oneDriveBasePath }) {
   // AIRTRACE-FIX: the real fix for the long-standing block_iframe_reload
   // error (previously just given a friendlier message in Settings, not
   // actually fixed - see that AIRTRACE-FIX note below). msalConfig.js's
