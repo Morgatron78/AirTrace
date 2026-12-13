@@ -4,7 +4,7 @@ import { T, C, SEV } from '../constants/theme'
 import { CardTitle } from '../components/CardTitle'
 import { StatRow } from '../components/StatRow'
 import { getExistingDetailDates, DETAIL_SCHEMA_VERSION } from '../db/detail.js'
-import { getMeta, setMeta } from '../db/meta.js'
+import { getMeta, setMeta, updateMeta } from '../db/meta.js'
 import { RETENTION_USED_NIGHTS } from '../utils/retentionWindow.js'
 import { runImportPipeline as runImportPipelineCore } from '../import/runImportPipeline.js'
 // APPLE-HEALTH — see docs/apple-health-integration.md for the full
@@ -151,10 +151,18 @@ export function ImportScreen({ onBack, nights, oneDriveSyncEnabled, oneDriveBase
       // timestamp — an overlapping re-export re-adds the same readings
       // rather than duplicating them, and a reading from a smaller export
       // never displaces one from a larger import that came before it.
+      // AIRTRACE-FIX: that merge itself was still a separate getMeta then
+      // setMeta - the same unprotected read-modify-write shape that lost
+      // real importHistory entries elsewhere (runImportPipeline.js). This
+      // manual import overlapping the background auto-sync's own identical
+      // merge (autoSync.js) could read the same stale array and silently
+      // drop whichever side's readings didn't make it into the other's
+      // write. updateMeta makes the read+write one atomic transaction.
       if (parsed.weightReadings.length) {
-        const existing = (await getMeta('weightReadings')) || []
-        const byTs = new Map([...existing, ...parsed.weightReadings].map((r) => [r.ts, r]))
-        await setMeta('weightReadings', [...byTs.values()].sort((a, b) => a.ts - b.ts))
+        await updateMeta('weightReadings', (existing) => {
+          const byTs = new Map([...(existing || []), ...parsed.weightReadings].map((r) => [r.ts, r]))
+          return [...byTs.values()].sort((a, b) => a.ts - b.ts)
+        })
       }
       // Against the export's own actual date coverage, not the user's
       // whole therapy history — see countEligibleNights's own comment.

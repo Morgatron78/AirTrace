@@ -14,7 +14,7 @@
 import { groupImportFiles } from '../edf/groupImportFiles.js'
 import { upsertSummaries } from '../db/nights.js'
 import { upsertDetail, pruneOlderThan, getExistingDetailDates, DETAIL_SCHEMA_VERSION } from '../db/detail.js'
-import { getMeta, setMeta } from '../db/meta.js'
+import { getMeta, setMeta, updateMeta } from '../db/meta.js'
 import { toDateStr } from '../utils/dates.js'
 import { computeRetentionCutoff } from '../utils/retentionWindow.js'
 
@@ -116,8 +116,14 @@ export async function runImportPipeline(files, { sourceLabel = 'the selected fol
 
       // Tagging start point per CLAUDE.md: set exactly once, the moment
       // the *first ever* import completes - never recomputed after that.
-      const existingTagStart = await getMeta('tagStartDate')
-      if (!existingTagStart) await setMeta('tagStartDate', toDateStr(new Date()))
+      // AIRTRACE-FIX: was getMeta-then-conditional-setMeta - two concurrent
+      // "first ever import" runs (plausible: a slow first OneDrive sync
+      // plus the user also opening ImportScreen manually) could both read
+      // "unset" and both write, which happened to be harmless here since
+      // both would write the same current date - but it was the same
+      // unprotected shape as the importHistory bug below, so fixed the
+      // same way rather than leaving a second copy of the pattern around.
+      await updateMeta('tagStartDate', (existing) => existing || toDateStr(new Date()))
       await setMeta('detailSchemaVersion', DETAIL_SCHEMA_VERSION)
 
       const elapsedMs = Date.now() - startedAt
@@ -127,15 +133,23 @@ export async function runImportPipeline(files, { sourceLabel = 'the selected fol
       const foldersFound = nightFolders.length + incompleteFolders.length
       const record = { date: dateStr, nightsAdded: msg.addedCount, pruned, duration: durationStr, foldersFound }
 
-      // Read fresh from meta rather than requiring the caller to pass its
-      // own copy of `history` in - a background caller (autoSync.js) has
-      // no live component state to hand over, and this is the same data
-      // either way.
-      const existingHistory = (await getMeta('importHistory')) || []
-      const newHistory = [{ date: dateStr, nights: `${msg.addedCount} night${msg.addedCount === 1 ? '' : 's'}`, automatic }, ...existingHistory]
+      // AIRTRACE-FIX: this used to be getMeta('importHistory') then a
+      // separate setMeta - two independent IndexedDB operations with
+      // nothing tying them together. Confirmed live as real, permanent
+      // data loss: a night's detail was genuinely imported (upsertDetail
+      // succeeded, the real data persisted), yet every importHistory entry
+      // around that time said "0 nights added" - a second overlapping
+      // import (a later app open, not necessarily the same page/tab)
+      // read the same stale history before the first one's write landed,
+      // and whichever finished last overwrote the other's entry outright.
+      // updateMeta does the read and the write inside one IndexedDB
+      // transaction, which the browser serializes across every page/tab
+      // on this origin - the second caller's read is guaranteed to see
+      // the first caller's already-committed write, not a stale copy.
+      const newHistory = await updateMeta('importHistory', (existing) =>
+        [{ date: dateStr, nights: `${msg.addedCount} night${msg.addedCount === 1 ? '' : 's'}`, automatic }, ...(existing || [])])
 
       await setMeta('lastImport', record)
-      await setMeta('importHistory', newHistory)
       onComplete?.(record, newHistory)
 
       // Two distinct failure classes, worth telling apart rather than

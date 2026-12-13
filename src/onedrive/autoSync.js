@@ -50,7 +50,7 @@ import { fetchOneDriveFiles } from './oneDriveImport.js'
 import { fetchLatestHealthExport } from './oneDriveHealthImport.js'
 import { pushBackupToOneDrive } from './oneDriveBackup.js'
 import { runImportPipeline } from '../import/runImportPipeline.js'
-import { getMeta, setMeta } from '../db/meta.js'
+import { getMeta, setMeta, updateMeta } from '../db/meta.js'
 import { getExistingDetailDates, DETAIL_SCHEMA_VERSION } from '../db/detail.js'
 import { getAllSummaries } from '../db/nights.js'
 import { setHealthEntry } from '../db/health.js'
@@ -148,10 +148,19 @@ async function syncHealthDataFromOneDrive(oneDriveBasePath) {
   // Same whole-history-merge-by-timestamp fix as the manual Import Health
   // Data flow (ImportScreen.jsx) - a smaller/partial export landing here
   // must not silently shrink whatever weight history is already stored.
+  // AIRTRACE-FIX: this merge - read the full array, merge in the new
+  // readings, write the whole array back - has the exact same unprotected
+  // read-modify-write shape that lost real importHistory entries (see
+  // runImportPipeline.js). A manual "Import Health Data" tap overlapping
+  // this background auto-sync could just as easily read the same stale
+  // array and silently drop whichever side's readings didn't make it into
+  // the other's write. updateMeta makes the read+write one atomic
+  // transaction instead.
   if (result.parsed.weightReadings.length) {
-    const existing = (await getMeta('weightReadings')) || []
-    const byTs = new Map([...existing, ...result.parsed.weightReadings].map((r) => [r.ts, r]))
-    await setMeta('weightReadings', [...byTs.values()].sort((a, b) => a.ts - b.ts))
+    await updateMeta('weightReadings', (existing) => {
+      const byTs = new Map([...(existing || []), ...result.parsed.weightReadings].map((r) => [r.ts, r]))
+      return [...byTs.values()].sort((a, b) => a.ts - b.ts)
+    })
   }
 }
 
