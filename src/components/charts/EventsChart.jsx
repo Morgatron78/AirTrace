@@ -1,5 +1,5 @@
 import { useState, useRef, Fragment } from 'react'
-import { ZoomOut, Maximize2, MoreHorizontal, Info, HeartPulse, Droplet } from 'lucide-react'
+import { ZoomOut, List, MoreHorizontal, Info, HeartPulse, Droplet } from 'lucide-react'
 import { T, C, SEV } from '../../constants/theme'
 import { formatClock } from '../../utils/dates'
 import { hourTicks, makePanHandlers, EVENT_COLOR, formatEventDuration, ZOOM_PRESETS, hexA } from './chartHelpers'
@@ -42,7 +42,7 @@ const EVENTS_SUB = "Every obstructive, central, and hypopnea event during the ni
 // events are genuinely seconds apart, not just visually close because
 // we're zoomed out — opens a small stacked list of every event in it.
 // A single (unclustered) dot always just opens that one event's detail.
-export function EventsChart({ events, usageHours, startHour, onExpand, onSelectEvent, big = false, date, healthEntry, detail, totalNightSec, targets }) {
+export function EventsChart({ events, usageHours, startHour, onExpand, onSelectEvent, date, healthEntry, detail, totalNightSec, targets }) {
   const [zoom, setZoom] = useState(1)
   const [panStart, setPanStart] = useState(0)
   const [openCluster, setOpenCluster] = useState(null) // { px, items } | null
@@ -65,9 +65,9 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
   const winStartFrac = start, winEndFrac = start + winLen
   const panHandlers = makePanHandlers(dragRef, { active: isZoomedIn, scaleSamples: winLen, maxStart, panStart, setPanStart })
 
-  const w = big ? 800 : 300, h = big ? 200 : 96
-  const dotR = big ? 7 : 6
-  const clusterPx = big ? 22 : 15
+  const w = 300, h = 96
+  const dotR = 6
+  const clusterPx = 15
   // AIRTRACE-FEATURE: a group this small (confirmed live: a real "3"
   // badge turned out to be one Obstructive + one Central + one Hypopnea,
   // with no way to tell from the badge alone) gets shown as every real
@@ -160,18 +160,15 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
     // rather than one event's own timestamp.
     //
     // AIRTRACE-FIX: confirmed live — clusterPx (how close two events need
-    // to be to merge into one dot, tuned per render width: 15px/300 here,
-    // 22px/800 in the fullscreen "big" view) and the deepest zoom preset's
-    // own width (~4-5 real minutes, tuned for "a scored event is typically
-    // 10-30s") were never the same threshold and were never meant to be —
-    // a legitimately merged cluster (correctly within clusterPx at this
-    // render's resolution, after the running-average drift fix above) can
-    // still span more real time than the fixed deepest-zoom window can
-    // show at once. The compact view's narrower 300px canvas merges two
-    // events ~17 real minutes apart into one dot (a gap invisible at that
-    // resolution), while the same two events separate into their own dots
-    // in the wider 800px fullscreen view — both correct for their own
-    // resolution. But zooming the compact view's merged cluster straight
+    // to be to merge into one dot: 15px on this chart's 300px canvas) and
+    // the deepest zoom preset's own width (~4-5 real minutes, tuned for "a
+    // scored event is typically 10-30s") were never the same threshold and
+    // were never meant to be — a legitimately merged cluster (correctly
+    // within clusterPx at this render's resolution, after the
+    // running-average drift fix above) can still span more real time than
+    // the fixed deepest-zoom window can show at once: this canvas can
+    // merge two events ~17 real minutes apart into one dot (a gap
+    // invisible at that resolution). Zooming that merged cluster straight
     // to the fixed ~4-5 minute deepest preset, centered on the group mean,
     // landed in the real gap between the two events, finding neither.
     // targetZoom now widens to whatever the cluster's own real members
@@ -193,7 +190,7 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
   }
 
   const t0 = winStartFrac * usageHours, t1 = winEndFrac * usageHours
-  const ticks = hourTicks(startHour + t0, t1 - t0, big ? 9 : 5)
+  const ticks = hourTicks(startHour + t0, t1 - t0, 5)
   // APPLE-HEALTH: only computed when both a date and matched health data
   // exist for this night — see the popover rows below.
   const healthNightStartMs = date && healthEntry ? getNightWindowMs({ date, startHour, usage: usageHours }).startMs : null
@@ -243,7 +240,7 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
                 background: dominantColor(c.items), border: `2px solid ${T.surface}`,
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
               }}>
-              {!single && <span className="font-display" style={{ fontSize: big ? 11 : 9, fontWeight: 700, color: '#FFFFFF' }}>{c.items.length}</span>}
+              {!single && <span className="font-display" style={{ fontSize: 9, fontWeight: 700, color: '#FFFFFF' }}>{c.items.length}</span>}
             </div>
           )
         })}
@@ -275,18 +272,7 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
                 worst-case inset included," so it's reused as-is rather
                 than adding another safe-area-inset-bottom on top of it
                 and double-counting. Sits just above the nav with a 12px
-                gap — including inside the expanded fullscreen Events
-                view, where that tab bar is hidden behind an opaque
-                overlay but the same clearance still reads as intentional
-                spacing rather than nav-bar-shaped dead space.
-
-                zIndex 55 clears the expanded-chart overlay (50) for the
-                one case they can still coexist: an ambiguous cluster
-                tapped inside the fullscreen Events view, which opens this
-                list without triggering the scroll (see
-                handleClusterClick's atDeepestZoom branch) — the expanded
-                view doesn't close on its own there, so the popover needs
-                to sit above it, not behind it. */}
+                gap. */}
             <div style={{
               position: 'fixed', bottom: 'calc(96px + 12px)', left: '50%', transform: 'translateX(-50%)', zIndex: 55,
               background: T.surface, borderRadius: 12, boxShadow: '0 6px 20px rgba(0,0,0,0.18)', padding: 8, width: 'calc(100% - 32px)', maxWidth: 260,
@@ -410,10 +396,10 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
         {showInfo && (
           <div onClick={() => setShowInfo(false)} style={{
             position: 'absolute', inset: 0, zIndex: 2, overflow: 'auto', background: T.surface, border: `1.5px solid ${T.ink}`, borderRadius: 10,
-            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: big ? '12px 24px' : '6px 10px', textAlign: 'center', cursor: 'pointer',
+            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '6px 10px', textAlign: 'center', cursor: 'pointer',
           }}>
-            <span className="font-display" style={{ fontSize: big ? 15 : 11, fontWeight: 700, color: T.ink }}>Events</span>
-            <span style={{ fontSize: big ? 13 : 10, color: big ? T.ink : T.muted, marginTop: big ? 6 : 3, lineHeight: big ? 1.4 : 1.3, maxWidth: big ? 480 : undefined }}>{EVENTS_SUB}</span>
+            <span className="font-display" style={{ fontSize: 11, fontWeight: 700, color: T.ink }}>Events</span>
+            <span style={{ fontSize: 10, color: T.muted, marginTop: 3, lineHeight: 1.3 }}>{EVENTS_SUB}</span>
           </div>
         )}
       </div>
@@ -422,7 +408,7 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
   const axis = (
     <div style={{ position: 'relative', height: 14, marginTop: 6 }}>
       {ticks.map((t) => (
-        <span key={t.label} className="font-display" style={{ position: 'absolute', left: `${t.frac * 100}%`, transform: t.frac < 0.05 ? 'none' : t.frac > 0.95 ? 'translateX(-100%)' : 'translateX(-50%)', fontSize: big ? 12 : 10, fontWeight: 600, color: T.muted, whiteSpace: 'nowrap' }}>{t.label}</span>
+        <span key={t.label} className="font-display" style={{ position: 'absolute', left: `${t.frac * 100}%`, transform: t.frac < 0.05 ? 'none' : t.frac > 0.95 ? 'translateX(-100%)' : 'translateX(-50%)', fontSize: 10, fontWeight: 600, color: T.muted, whiteSpace: 'nowrap' }}>{t.label}</span>
       ))}
     </div>
   )
@@ -436,44 +422,6 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
     </div>
   )
 
-  if (big) {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', flexShrink: 0, position: 'relative' }}>
-          <div style={{ display: 'flex', gap: 5 }}>
-            <button onClick={() => setShowMore((s) => !s)}
-              style={{ width: 32, height: 32, borderRadius: '50%', background: showMore ? T.ink : T.surface, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <MoreHorizontal size={16} style={{ color: showMore ? T.bg : T.muted }} />
-            </button>
-            {isZoomedIn && (
-              <button onClick={() => { setZoom(1); setPanStart(0) }}
-                style={{ width: 32, height: 32, borderRadius: '50%', background: T.surface, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <ZoomOut size={14} style={{ color: T.ink }} />
-              </button>
-            )}
-          </div>
-          {showMore && (
-            <>
-              <div onClick={() => setShowMore(false)} style={{ position: 'fixed', inset: 0, zIndex: 9 }} />
-              <div style={{
-                position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 10, minWidth: 180,
-                background: T.surface, borderRadius: 14, boxShadow: '0 6px 20px rgba(0,0,0,0.14)', padding: 6,
-              }}>
-                <button onClick={() => { setShowInfo((s) => !s); setShowMore(false) }}
-                  style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '9px 10px', borderRadius: 9, background: 'none' }}>
-                  <Info size={15} style={{ color: T.muted }} />
-                  <span className="font-display" style={{ fontSize: 13, fontWeight: 600, color: T.ink }}>Description</span>
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-        <div style={{ flex: 1, minHeight: 0, marginTop: 8 }}>{body}</div>
-        {axis}
-        {legend}
-      </div>
-    )
-  }
   return (
     <div style={{ background: T.surface, borderRadius: 22, padding: 20 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', position: 'relative' }}>
@@ -489,8 +437,16 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
               <ZoomOut size={13} style={{ color: T.ink }} />
             </button>
           )}
+          {/* AIRTRACE-FEATURE: this used to expand into a bigger version of
+              this same dot/cluster scatter chart - per direct user
+              feedback, that was never actually useful for events the way
+              a zoomed-in waveform genuinely is (events are discrete
+              points, not a continuous signal worth zooming into). Goes
+              straight to EventsList (DrillDownScreen's own
+              expandedChart === 'events' branch) instead, so the icon now
+              signals what it actually opens. */}
           <button onClick={onExpand} style={{ width: 32, height: 32, borderRadius: '50%', background: T.bg, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Maximize2 size={13} style={{ color: T.ink }} />
+            <List size={13} style={{ color: T.ink }} />
           </button>
         </div>
         {showMore && (

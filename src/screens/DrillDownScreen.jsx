@@ -18,6 +18,7 @@ import { MiniMap } from '../components/charts/MiniMap'
 import { MiniChart } from '../components/charts/MiniChart'
 import { BigChannelChart } from '../components/charts/BigChannelChart'
 import { EventsChart } from '../components/charts/EventsChart'
+import { EventsList } from '../components/charts/EventsList'
 // APPLE-HEALTH: see docs/apple-health-integration.md for the full strip-out list.
 import { HypnogramChart } from '../components/charts/HypnogramChart'
 import { Spo2Chart } from '../components/charts/Spo2Chart'
@@ -1121,11 +1122,7 @@ function DrillDownScreenNight({ nights, idx, setIdx, targets, onOpenTagEntry, sh
                     <div style={{ flexShrink: 0 }}><LegendRow /></div>
                   </>
                 ) : expandedChart === 'events' ? (
-                  <div style={{ flex: 1, minHeight: 0 }}>
-                    <EventsChart events={events} usageHours={chartHours} startHour={chartStartHour} big onSelectEvent={handleSelectEvent}
-                      date={night.date} healthEntry={healthEntry} /* APPLE-HEALTH */
-                      detail={nightData?.detail} totalNightSec={nightData?.totalNightSec} targets={targets} />
-                  </div>
+                  <EventsList events={events} usageHours={chartHours} startHour={chartStartHour} onSelectEvent={handleSelectEvent} />
                 ) : (
                   <div style={{ flex: 1, minHeight: 0 }}>
                     <BigChannelChart values={meta.values} color={meta.color} mode={meta.mode} axisMax={meta.axisMax} axisMin={meta.axisMin ?? 0} unit={meta.unit} decimals={meta.decimals ?? 1}
