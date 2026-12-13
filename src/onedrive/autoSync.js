@@ -53,7 +53,7 @@ import { runImportPipeline } from '../import/runImportPipeline.js'
 import { getMeta, setMeta, updateMeta } from '../db/meta.js'
 import { getExistingDetailDates, DETAIL_SCHEMA_VERSION } from '../db/detail.js'
 import { getAllSummaries } from '../db/nights.js'
-import { setHealthEntry } from '../db/health.js'
+import { setHealthEntry, getAllHealthData } from '../db/health.js'
 import { matchHealthDataToNights } from '../health/matchNights.js'
 import { toDateStr } from '../utils/dates.js'
 
@@ -150,11 +150,45 @@ async function syncNewNightsFromOneDrive(oneDriveBasePath, healthInfo) {
 // the caller folds this into the same Import History entry as the CPAP
 // sync below, instead of its outcome only ever being visible as a
 // timestamp on the Settings screen.
-async function syncHealthDataFromOneDrive(oneDriveBasePath) {
+// AIRTRACE-FEATURE: exported (was module-private) so ImportScreen.jsx's own
+// manual "Sync from OneDrive" button can call the exact same function Auto
+// sync uses, instead of silently never checking Health at all - confirmed
+// live that it previously never did. No cooldown applies to that manual
+// caller, deliberately - see its own comment for why.
+export async function syncHealthDataFromOneDrive(oneDriveBasePath) {
   const result = await fetchLatestHealthExport(oneDriveBasePath)
   if (!result) return { exportFound: false, matched: [], weightAdded: 0 }
   const nights = await getAllSummaries()
   const matched = matchHealthDataToNights(result.parsed, nights)
+  // AIRTRACE-FIX: confirmed live - matched above is the FULL set re-derived
+  // from the whole export every single call (by this function's own design,
+  // see the comment above), so without this, Import History reported
+  // "matched 1 night" on every single Auto sync cycle forever, even when
+  // that exact night had already been matched and reported in the previous
+  // entry minutes earlier - indistinguishable from genuinely finding
+  // something new each time. Read BEFORE this cycle's writes below, so
+  // comparison is against what was already stored, not what this cycle is
+  // about to write. Compared per-component (stages/heartRate/spo2 counts),
+  // not just by whether the date has any entry at all - a night can
+  // already have one component recorded (say, heart rate) and only pick up
+  // another (sleep stages) in a later export, since the Watch/export app
+  // doesn't always surface every component at once; treating "already has
+  // some entry" as "nothing new" would wrongly swallow that later arrival.
+  // A component count going DOWN never happens here (nothing ever deletes
+  // from an existing entry), so ">" alone is sufficient, no need for "!==".
+  // The actual write loop just below still processes every matched date
+  // every time, unchanged - this only narrows what gets reported into
+  // Import History, not what gets stored.
+  const existingHealthData = await getAllHealthData()
+  const newlyMatchedDates = Object.entries(matched)
+    .filter(([date, entry]) => {
+      const existing = existingHealthData[date]
+      if (!existing) return true
+      return entry.stages.length > (existing.stages?.length || 0)
+        || entry.heartRate.length > (existing.heartRate?.length || 0)
+        || entry.spo2.length > (existing.spo2?.length || 0)
+    })
+    .map(([date]) => date)
   await Promise.all(Object.entries(matched).map(([date, entry]) =>
     setHealthEntry(date, { ...entry, importedAt: new Date().toISOString() })))
   // Same whole-history-merge-by-timestamp fix as the manual Import Health
@@ -181,7 +215,7 @@ async function syncHealthDataFromOneDrive(oneDriveBasePath) {
       return merged
     })
   }
-  return { exportFound: true, matched: Object.keys(matched), weightAdded }
+  return { exportFound: true, matched: newlyMatchedDates, weightAdded }
 }
 
 // AIRTRACE-FIX: two near-simultaneous callers (App.jsx's mount effect and

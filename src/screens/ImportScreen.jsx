@@ -19,6 +19,7 @@ import { setHealthEntry } from '../db/health.js'
 // worker, retention pruning) is shared code, not a parallel path.
 import { isSignedIn, signIn, completeSignIn } from '../onedrive/graphClient.js'
 import { fetchOneDriveFiles } from '../onedrive/oneDriveImport.js'
+import { syncHealthDataFromOneDrive } from '../onedrive/autoSync.js'
 
 const IMPORT_STAGE_LABEL = {
   reading: 'Reading folder',
@@ -315,10 +316,11 @@ export function ImportScreen({ onBack, nights, oneDriveSyncEnabled, oneDriveBase
   // lives in src/import/runImportPipeline.js now — this is just this
   // screen's own setState wiring passed in as callbacks, so the manual
   // buttons' behavior/timing here is unchanged from before the extraction.
-  const runImportPipeline = (files, { sourceLabel, source } = {}) =>
+  const runImportPipeline = (files, { sourceLabel, source, healthInfo } = {}) =>
     runImportPipelineCore(files, {
       sourceLabel,
       source,
+      healthInfo,
       callbacks: {
         onError: setError,
         onStageChange: setStage,
@@ -357,10 +359,25 @@ export function ImportScreen({ onBack, nights, oneDriveSyncEnabled, oneDriveBase
     setOneDriveSyncing(true)
     setOneDriveProgress(null)
     try {
+      // AIRTRACE-FEATURE: runs the exact same Health check Auto sync uses,
+      // before the night sync below, so its result can be folded into the
+      // same Import History entry rather than only ever landing on
+      // Settings' own timestamp - confirmed live this button never checked
+      // Health at all before this. Deliberately no cooldown here, unlike
+      // Auto's own call - this is a manual, on-demand tap; the user
+      // pressing the button again a minute later (say, right after
+      // re-exporting fresh Health data) should genuinely re-check, not
+      // silently no-op because an unrelated background check ran recently.
+      let healthInfo = null
+      try {
+        healthInfo = await syncHealthDataFromOneDrive(oneDriveBasePath)
+      } catch (err) {
+        healthInfo = { exportFound: false, matched: [], weightAdded: 0, error: err.message || String(err) }
+      }
       const storedSchemaVersion = await getMeta('detailSchemaVersion')
       const skipDates = storedSchemaVersion === DETAIL_SCHEMA_VERSION ? [...await getExistingDetailDates()] : []
       const files = await fetchOneDriveFiles(oneDriveBasePath, { skipDates, onProgress: setOneDriveProgress })
-      await runImportPipeline(files, { sourceLabel: 'your OneDrive sync folder', source: 'onedrive' })
+      await runImportPipeline(files, { sourceLabel: 'your OneDrive sync folder', source: 'onedrive', healthInfo })
     } catch (err) {
       setError(`OneDrive sync failed: ${err.message}`)
     } finally {
@@ -476,7 +493,7 @@ export function ImportScreen({ onBack, nights, oneDriveSyncEnabled, oneDriveBase
             {oneDriveSyncing && oneDriveProgress?.stage === 'nights' && oneDriveProgress.total > 0 && <ThinProgressBar pct={(oneDriveProgress.done / oneDriveProgress.total) * 100} />}
             {oneDriveParsing && stage === 'waveform' && waveformTotal > 0 && <ThinProgressBar pct={(waveformDone / waveformTotal) * 100} />}
             {oneDriveConnected && !oneDriveSyncing && !oneDriveParsing && (
-              <div style={{ fontSize: 11, color: T.muted, marginTop: 10 }}>Only pulls nights that are new since your last import, same retention window as a physical card import.</div>
+              <div style={{ fontSize: 11, color: T.muted, marginTop: 10 }}>Imports every night added since your last sync, plus any new Health data to match it against — same retention rules as a physical card import.</div>
             )}
           </div>
         )}
