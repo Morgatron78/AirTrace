@@ -18,7 +18,6 @@ import { MiniMap } from '../components/charts/MiniMap'
 import { MiniChart } from '../components/charts/MiniChart'
 import { BigChannelChart } from '../components/charts/BigChannelChart'
 import { EventsChart } from '../components/charts/EventsChart'
-import { EventsList } from '../components/charts/EventsList'
 // APPLE-HEALTH: see docs/apple-health-integration.md for the full strip-out list.
 import { HypnogramChart } from '../components/charts/HypnogramChart'
 import { Spo2Chart } from '../components/charts/Spo2Chart'
@@ -920,7 +919,7 @@ function DrillDownScreenNight({ nights, idx, setIdx, targets, onOpenTagEntry, sh
           panels — Night summary/Tags/Events/Sleep stages are all things
           you just look at; Synchronized view/Individual channels/
           Statistics are the tools for exploring further yourself. */}
-      <EventsChart events={events} usageHours={chartHours} startHour={chartStartHour} onExpand={() => setExpandedChart('events')} onSelectEvent={handleSelectEvent}
+      <EventsChart events={events} usageHours={chartHours} startHour={chartStartHour} onSelectEvent={handleSelectEvent}
         date={night.date} healthEntry={healthEntry} /* APPLE-HEALTH */
         detail={nightData?.detail} totalNightSec={nightData?.totalNightSec} targets={targets} />
 
@@ -1082,12 +1081,12 @@ function DrillDownScreenNight({ nights, idx, setIdx, targets, onOpenTagEntry, sh
       </div>
 
       {expandedChart && (() => {
-        const meta = expandedChart === 'sync' || expandedChart === 'events' ? null : CHANNEL_REGISTRY[expandedChart]
+        const meta = expandedChart === 'sync' ? null : CHANNEL_REGISTRY[expandedChart]
         return (
           <div style={{ position: 'fixed', inset: 0, background: T.bg, zIndex: 50, padding: 'max(20px, calc(env(safe-area-inset-top, 0px) + 24px)) max(16px, env(safe-area-inset-right, 0px)) max(20px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px))', display: 'flex', flexDirection: 'column' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16, flexShrink: 0 }}>
               <div className="font-display" style={{ fontSize: 16, fontWeight: 700, color: T.ink }}>
-                {night.label} · {expandedChart === 'sync' ? 'Synchronized view' : expandedChart === 'events' ? 'Events' : (meta.fullLabel || meta.label)}
+                {night.label} · {expandedChart === 'sync' ? 'Synchronized view' : (meta.fullLabel || meta.label)}
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
                 {expandedChart === 'sync' && (
@@ -1121,8 +1120,6 @@ function DrillDownScreenNight({ nights, idx, setIdx, targets, onOpenTagEntry, sh
                     </div>
                     <div style={{ flexShrink: 0 }}><LegendRow /></div>
                   </>
-                ) : expandedChart === 'events' ? (
-                  <EventsList events={events} usageHours={chartHours} startHour={chartStartHour} onSelectEvent={handleSelectEvent} />
                 ) : (
                   <div style={{ flex: 1, minHeight: 0 }}>
                     <BigChannelChart values={meta.values} color={meta.color} mode={meta.mode} axisMax={meta.axisMax} axisMin={meta.axisMin ?? 0} unit={meta.unit} decimals={meta.decimals ?? 1}

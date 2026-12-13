@@ -10,6 +10,7 @@ import { STAGE_LABEL, STAGE_COLOR, STAGE_ICON } from '../../constants/sleepStage
 import { getNightWindowMs } from '../../health/nightWindow'
 import { stageAt, nearestReading } from '../../health/lookupAtTime'
 import { isLowSpo2 } from '../../health/spo2'
+import { EventsList } from './EventsList'
 
 // Same Description affordance every other channel chart offers (the "..."
 // menu in MiniChart/BigChannelChart) — this chart doesn't come from
@@ -42,12 +43,20 @@ const EVENTS_SUB = "Every obstructive, central, and hypopnea event during the ni
 // events are genuinely seconds apart, not just visually close because
 // we're zoomed out — opens a small stacked list of every event in it.
 // A single (unclustered) dot always just opens that one event's detail.
-export function EventsChart({ events, usageHours, startHour, onExpand, onSelectEvent, date, healthEntry, detail, totalNightSec, targets }) {
+export function EventsChart({ events, usageHours, startHour, onSelectEvent, date, healthEntry, detail, totalNightSec, targets }) {
   const [zoom, setZoom] = useState(1)
   const [panStart, setPanStart] = useState(0)
   const [openCluster, setOpenCluster] = useState(null) // { px, items } | null
   const [showMore, setShowMore] = useState(false)
   const [showInfo, setShowInfo] = useState(false)
+  // AIRTRACE-FEATURE: toggles the scatter/cluster chart below for a flat,
+  // scrollable list of every event - type, time, duration - right here in
+  // this same card, same shape as showInfo's own in-place toggle just
+  // below. Per direct user feedback this must NOT be a fullscreen
+  // takeover (an earlier version routed this through DrillDownScreen's
+  // expandedChart mechanism instead - confirmed live as wrong: it opened
+  // a full-page modal rather than listing events in this panel).
+  const [showList, setShowList] = useState(false)
   // Which open popover row(s) have their analysis drill-down expanded —
   // keyed by index within openCluster.items, reset whenever a different
   // event/cluster opens so a stale expanded state can't leak onto the next
@@ -441,12 +450,12 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
               this same dot/cluster scatter chart - per direct user
               feedback, that was never actually useful for events the way
               a zoomed-in waveform genuinely is (events are discrete
-              points, not a continuous signal worth zooming into). Goes
-              straight to EventsList (DrillDownScreen's own
-              expandedChart === 'events' branch) instead, so the icon now
-              signals what it actually opens. */}
-          <button onClick={onExpand} style={{ width: 32, height: 32, borderRadius: '50%', background: T.bg, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <List size={13} style={{ color: T.ink }} />
+              points, not a continuous signal worth zooming into). Toggles
+              EventsList in place of the chart below, same card, no
+              fullscreen takeover. */}
+          <button onClick={() => setShowList((s) => !s)}
+            style={{ width: 32, height: 32, borderRadius: '50%', background: showList ? T.ink : T.bg, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <List size={13} style={{ color: showList ? T.bg : T.ink }} />
           </button>
         </div>
         {showMore && (
@@ -456,7 +465,7 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
               position: 'absolute', top: '100%', right: 0, marginTop: 6, zIndex: 10, minWidth: 168,
               background: T.surface, borderRadius: 14, boxShadow: '0 6px 20px rgba(0,0,0,0.14)', padding: 6,
             }}>
-              <button onClick={() => { setShowInfo((s) => !s); setShowMore(false) }}
+              <button onClick={() => { setShowInfo((s) => !s); setShowMore(false); setShowList(false) }}
                 style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', padding: '9px 10px', borderRadius: 9, background: 'none' }}>
                 <Info size={14} style={{ color: T.muted }} />
                 <span className="font-display" style={{ fontSize: 13, fontWeight: 600, color: T.ink }}>Description</span>
@@ -465,10 +474,21 @@ export function EventsChart({ events, usageHours, startHour, onExpand, onSelectE
           </>
         )}
       </div>
-      <div style={{ fontSize: 12, color: T.muted, marginTop: 2 }}>Tap a dot for its type · tap a cluster to zoom in</div>
-      <div style={{ marginTop: 12 }}>{body}</div>
-      {axis}
-      {legend}
+      {showList ? (
+        <>
+          <div style={{ fontSize: 12, color: T.muted, marginTop: 2 }}>{events?.length || 0} event{events?.length === 1 ? '' : 's'} tonight · tap one for detail</div>
+          <div style={{ marginTop: 8, maxHeight: 320, display: 'flex' }}>
+            <EventsList events={events} startHour={startHour} usageHours={usageHours} onSelectEvent={onSelectEvent} />
+          </div>
+        </>
+      ) : (
+        <>
+          <div style={{ fontSize: 12, color: T.muted, marginTop: 2 }}>Tap a dot for its type · tap a cluster to zoom in</div>
+          <div style={{ marginTop: 12 }}>{body}</div>
+          {axis}
+          {legend}
+        </>
+      )}
     </div>
   )
 }
