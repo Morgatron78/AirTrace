@@ -112,9 +112,18 @@ export function InsightsScreen({ nights, onOpenReport, onNavigate, onSelectNight
   // calendar entries — a no-usage night's leak is a zeroed placeholder
   // (see avgUsed's own reasoning above), and one landing at the front of
   // a plain last-4 slice made the non-decreasing check trivially true
-  // forever afterward (anything >= -1 passes).
+  // forever afterward (anything >= -1 passes). That same "anything >= -1
+  // passes" is also trivially true at low/flat leak levels even among
+  // real used nights — confirmed live as a real false positive: a card
+  // showed "Leak trending up" off four nights that were ALL exactly
+  // 0 L/min. The non-decreasing-within-1 step check only rules out a big
+  // single-night drop; it never actually required a rise. Requiring a
+  // real net increase across the window is what makes this mean what it
+  // says.
   const last4Used = nights.filter((n) => !n.noUsage).slice(-4)
-  const leakUp = last4Used.length === 4 && last4Used.every((n, i) => i === 0 || n.leak >= last4Used[i - 1].leak - 1)
+  const leakUp = last4Used.length === 4
+    && last4Used.every((n, i) => i === 0 || n.leak >= last4Used[i - 1].leak - 1)
+    && last4Used[3].leak - last4Used[0].leak >= 2
   const cushionDaysForLeak = daysAgo(equipment.cushionChanged)
   // Scoped to last30, not full history — tagged nights can only ever be
   // recent (tagging didn't exist for older history), so comparing them

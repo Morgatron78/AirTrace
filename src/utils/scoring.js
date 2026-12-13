@@ -189,13 +189,23 @@ export function freezesUsedThisMonth(nights, targets) {
 // proactive banner. Insights itself shows the fuller list.
 export function getPrimaryInsight(nights, targets, equipment, lastBackupExport, lastOneDriveBackupPush) {
   const last = nights[nights.length - 1]
-  // Same two fixes as InsightsScreen.jsx's own copies of this exact
-  // logic (a separate implementation here, never got the same pass):
-  // "4 nights running" needs 4 real *used* nights, not the last 4
-  // calendar entries — a no-usage night's zeroed leak landing at the
-  // front made the non-decreasing check trivially true forever after.
+  // Same fixes as InsightsScreen.jsx's own copies of this exact logic (a
+  // separate implementation here, never got the same pass):
+  // - "4 nights running" needs 4 real *used* nights, not the last 4
+  //   calendar entries — a no-usage night's zeroed leak landing at the
+  //   front made the non-decreasing check trivially true forever after.
+  // - The non-decreasing-within-1 step check alone only verifies "never
+  //   dropped much," not "actually rose" — confirmed live as a real false
+  //   positive: a real card showed "Leak trending up" off four nights that
+  //   were ALL exactly 0 L/min (flat, as good as leak gets), because 0 is
+  //   trivially ">= 0 - 1" every single night. Requiring a real net rise
+  //   across the window (not just absence of a big single-night drop) is
+  //   what actually distinguishes a genuine upward trend from noise/flat
+  //   readings at low leak levels, where "didn't fall" is nearly always true.
   const last4Used = nights.filter((n) => !n.noUsage).slice(-4)
-  const leakUp = last4Used.length === 4 && last4Used.every((n, i) => i === 0 || n.leak >= last4Used[i - 1].leak - 1)
+  const leakUp = last4Used.length === 4
+    && last4Used.every((n, i) => i === 0 || n.leak >= last4Used[i - 1].leak - 1)
+    && last4Used[3].leak - last4Used[0].leak >= 2
   // Trajectory: this used to be its own inline 60-night-window/half split,
   // completely independent of what tapping the resulting banner's "trends"
   // target would then show — confirmed live as a real, user-visible
