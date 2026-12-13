@@ -128,12 +128,22 @@ export function TrendsScreen({ nights, onSelectNight, targets, profile, weightUn
     const label = TAG_LABEL[tagShift.tk] + (AUTO_TAGS.has(tagShift.tk) ? ' (auto-detected)' : '')
     return ` ${label} came up on ${tagShift.c2} of ${secondHalf.length} nights this half vs ${tagShift.c1} of ${firstHalf.length} last half — may be part of it.`
   })() : ''
+  // "across this period" used to read as if it meant the same thing as
+  // the Trends (vs. previous period) card below — confirmed live as a
+  // real, user-visible contradiction: this banner said AHI up 98% while
+  // that card showed the whole period down 39% on the previous one, on
+  // the same screen, same range. Both numbers were correct — they're
+  // genuinely different questions (this period's own second half vs its
+  // first, here, against this whole period vs the one before it, there)
+  // — but nothing said so, so it read as a straight contradiction. Naming
+  // the actual halves being compared, the same fix already applied to
+  // Today/Insights' own trend banner, is what makes it unambiguous.
   const summary = insufficientData
     ? `Not enough nights in this range to call a clear trend — ${range === 'week' ? 'try 2 Weeks or Month' : 'try Month'} for a steadier read.`
     : summaryDiff > 8
-    ? `AHI has risen ${Math.abs(summaryDiff)}% across this period — worth a closer look.${tagShiftClause}`
+    ? `AHI has risen ${Math.abs(summaryDiff)}% from the first ${firstHalf.length} nights of this period to the last ${secondHalf.length} — worth a closer look.${tagShiftClause}`
     : summaryDiff < -8
-    ? `AHI has improved ${Math.abs(summaryDiff)}% across this period — whatever's changed, it's working.${tagShiftClause}`
+    ? `AHI has improved ${Math.abs(summaryDiff)}% from the first ${firstHalf.length} nights of this period to the last ${secondHalf.length} — whatever's changed, it's working.${tagShiftClause}`
     : 'A steady period overall, no real drift either way.'
 
   // APPLE-HEALTH: same range and same nights as every other chart on this
