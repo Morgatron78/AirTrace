@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { Check, RefreshCw, ChevronLeft, ChevronRight, Upload, TriangleAlert, Sparkles, HardDrive, Package, Clock, Calendar, HeartPulse, FolderOpen, Cloud } from 'lucide-react'
+import { Check, RefreshCw, ChevronLeft, ChevronRight, Upload, TriangleAlert, Sparkles, HardDrive, Package, Clock, Calendar, HeartPulse, FolderOpen, Cloud, Trash2 } from 'lucide-react'
 import { T, C, SEV } from '../constants/theme'
 import { CardTitle } from '../components/CardTitle'
 import { StatRow } from '../components/StatRow'
@@ -37,6 +37,65 @@ function ThinProgressBar({ pct }) {
   )
 }
 
+// AIRTRACE-FEATURE: SAD is deliberately absent - groupImportFiles never
+// even looks for it (see its own comment, and CLAUDE.md: "not used
+// anywhere in this app's design"), so there's no real presence/absence to
+// show for it without adding detection logic purely for display.
+const FILE_KINDS = ['brp', 'pld', 'eve', 'csl']
+function FileKindChip({ kind, present }) {
+  return (
+    <span className="font-display" style={{
+      display: 'inline-block', fontSize: 9.5, fontWeight: 700, padding: '2px 6px', borderRadius: 6, marginRight: 4,
+      background: present ? C.purple : T.bg, color: present ? '#EEEDFE' : T.muted,
+    }}>{kind.toUpperCase()}</span>
+  )
+}
+
+// Each Import History row's expandable detail - which nights were actually
+// added (with which of the four tracked files each one had), plus whatever
+// that same sync cycle's Health data check found, if it ran one at all.
+// Older entries (saved before this feature existed) have neither field, so
+// are told apart from a genuine "nothing happened" result rather than
+// quietly misrepresented as one.
+function healthSummaryText(healthInfo) {
+  if (healthInfo.error) return `Check failed — ${healthInfo.error}`
+  if (!healthInfo.exportFound) return 'No export found.'
+  const parts = []
+  if (healthInfo.matched?.length) parts.push(`matched ${healthInfo.matched.length} night${healthInfo.matched.length === 1 ? '' : 's'}`)
+  if (healthInfo.weightAdded) parts.push(`+${healthInfo.weightAdded} weight reading${healthInfo.weightAdded === 1 ? '' : 's'}`)
+  return parts.length ? `${parts.join(', ')}.` : 'Export found, nothing new to match.'
+}
+function HistoryRowDetail({ h }) {
+  const nights = h.nightsAddedDetail
+  return (
+    <div>
+      {nights == null ? (
+        <div className="font-display" style={{ fontSize: 12, color: T.muted, padding: '4px 0' }}>Detail wasn't recorded for imports before this feature existed.</div>
+      ) : nights.length === 0 ? (
+        <div className="font-display" style={{ fontSize: 12, color: T.muted, padding: '4px 0' }}>No new nights found.</div>
+      ) : nights.map((n) => (
+        <div key={n.date} style={{ padding: '6px 0' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 5 }}>
+            <Check size={14} style={{ color: SEV.good }} />
+            <span className="font-display" style={{ fontSize: 12.5, fontWeight: 600, color: T.ink }}>{n.date}</span>
+          </div>
+          <div style={{ paddingLeft: 21 }}>
+            {FILE_KINDS.map((k) => <FileKindChip key={k} kind={k} present={n.files.includes(k)} />)}
+          </div>
+        </div>
+      ))}
+      {h.healthInfo && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, paddingTop: 8, borderTop: `1px solid ${T.line}` }}>
+          <HeartPulse size={13} style={{ color: C.pink, flexShrink: 0 }} />
+          <span className="font-display" style={{ fontSize: 11.5, color: T.muted }}>
+            <span style={{ color: T.ink, fontWeight: 600 }}>Health data —</span> {healthSummaryText(h.healthInfo)}
+          </span>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ImportScreen({ onBack, nights, oneDriveSyncEnabled, oneDriveBasePath }) {
   // idle -> reading -> summaries -> waveform -> pruning -> done -> (back to idle)
   const [stage, setStage] = useState('idle')
@@ -62,6 +121,18 @@ export function ImportScreen({ onBack, nights, oneDriveSyncEnabled, oneDriveBase
   // Maintenance history card — a plain log kept out of the way so it
   // doesn't compete with this screen's actual purpose (running an import).
   const [historyOpen, setHistoryOpen] = useState(false)
+  // AIRTRACE-FEATURE: the log itself is pure diagnostic history with no
+  // bearing on any real CPAP/Health/tag data - clearing it can't lose
+  // anything that matters, but it's still a permanent delete, so it gets
+  // the same inline confirm step as Settings' own backup restore rather
+  // than firing on a single tap.
+  const [clearHistoryConfirm, setClearHistoryConfirm] = useState(false)
+  const handleClearHistory = async () => {
+    await setMeta('importHistory', [])
+    setHistory([])
+    setHistoryShown(HISTORY_PAGE_SIZE)
+    setClearHistoryConfirm(false)
+  }
   // How many nights currently have real waveform detail stored — not the
   // same as RETENTION_USED_NIGHTS (the cap), since a fresh install or one
   // with under 90 used nights ever will genuinely have fewer than that.
@@ -527,11 +598,24 @@ export function ImportScreen({ onBack, nights, oneDriveSyncEnabled, oneDriveBase
                   </div>
                   {historyOpen && (
                     <div style={{ marginTop: 12 }}>
-                      {visibleHistory.map((h, i) => (
-                        <StatRow key={`${h.date}-${i}`} icon={Upload} iconColor={T.muted}
-                          label={h.automatic ? <>{h.date} <span style={{ fontSize: 11, fontWeight: 500, color: T.muted }}>Auto</span></> : h.date}
-                          value={h.nights} last={remaining === 0 && i === visibleHistory.length - 1} />
-                      ))}
+                      {visibleHistory.map((h, i) => {
+                        // AIRTRACE-FEATURE: all three real import sources
+                        // named explicitly - SD card import is manual by its
+                        // very nature, so leaving it unlabeled (as "manual
+                        // OneDrive sync" used to be, before this) read as a
+                        // missing label rather than its own distinct case.
+                        // `source` is undefined on history saved before this
+                        // field existed - falls back to the old Auto-or-
+                        // nothing label rather than guessing which kind of
+                        // manual import it was.
+                        const sourceTag = h.source === 'sd' ? 'SD card' : h.automatic ? 'Auto' : h.source === 'onedrive' ? 'Manual' : null
+                        return (
+                          <StatRow key={`${h.date}-${i}`} icon={Upload} iconColor={T.muted}
+                            label={sourceTag ? <>{h.date} <span style={{ fontSize: 11, fontWeight: 500, color: T.muted }}>{sourceTag}</span></> : h.date}
+                            value={h.nights} detail={<HistoryRowDetail h={h} />}
+                            last={remaining === 0 && i === visibleHistory.length - 1} />
+                        )
+                      })}
                       {/* Repeatable "load more", not one "show all N" jump —
                           only ever renders HISTORY_PAGE_SIZE additional rows
                           per tap regardless of how large history has grown,
@@ -547,6 +631,26 @@ export function ImportScreen({ onBack, nights, oneDriveSyncEnabled, oneDriveBase
                           style={{ width: '100%', padding: '12px 0 2px', textAlign: 'center', fontSize: 13, fontWeight: 700, color: T.muted }}>
                           Show fewer
                         </button>
+                      )}
+                      {!clearHistoryConfirm && (
+                        <button onClick={() => setClearHistoryConfirm(true)} className="font-display"
+                          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5, width: '100%', padding: '14px 0 2px', textAlign: 'center', fontSize: 12.5, fontWeight: 600, color: T.muted }}>
+                          <Trash2 size={13} /> Clear log
+                        </button>
+                      )}
+                      {clearHistoryConfirm && (
+                        <div style={{ marginTop: 14, background: T.bg, borderRadius: 14, padding: 14 }}>
+                          <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
+                            <TriangleAlert size={16} style={{ color: SEV.fair, flexShrink: 0, marginTop: 1 }} />
+                            <span style={{ fontSize: 12.5, color: T.ink, lineHeight: 1.5 }}>
+                              This permanently deletes all <b>{history.length}</b> entries in this log. Your actual CPAP and Health data aren't affected — this only clears the record of past sync attempts.
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button onClick={() => setClearHistoryConfirm(false)} className="font-display" style={{ flex: 1, padding: '9px 0', borderRadius: 10, background: T.surface, color: T.ink, fontSize: 13, fontWeight: 700, border: `1px solid ${T.line}` }}>Cancel</button>
+                            <button onClick={handleClearHistory} className="font-display" style={{ flex: 1, padding: '9px 0', borderRadius: 10, background: SEV.bad, color: '#FFFFFF', fontSize: 13, fontWeight: 700 }}>Clear log</button>
+                          </div>
+                        </div>
                       )}
                     </div>
                   )}

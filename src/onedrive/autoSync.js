@@ -78,7 +78,7 @@ const attemptedToday = async (metaKey) => {
 // comment), since ImportScreen's UI timing depends on that. A background
 // caller with no UI to update needs the opposite: a way to know once the
 // whole thing has genuinely finished, success or failure.
-async function syncNewNightsFromOneDrive(oneDriveBasePath) {
+async function syncNewNightsFromOneDrive(oneDriveBasePath, healthInfo) {
   const storedSchemaVersion = await getMeta('detailSchemaVersion')
   const skipDates = storedSchemaVersion === DETAIL_SCHEMA_VERSION ? [...await getExistingDetailDates()] : []
   const files = await fetchOneDriveFiles(oneDriveBasePath, { skipDates })
@@ -96,6 +96,14 @@ async function syncNewNightsFromOneDrive(oneDriveBasePath) {
       // unique to this background trigger, so Import history can show
       // which entries never had a human involved at all.
       automatic: true,
+      // AIRTRACE-FEATURE: whatever syncHealthDataFromOneDrive (below, run
+      // just before this) actually found this cycle, folded into the same
+      // Import History entry - one real sync touches two different kinds
+      // of data, and showing only the CPAP half was only ever telling
+      // half the story. null here (manual sync-now, SD card import) means
+      // "not applicable", not "nothing found" - those paths never check
+      // Health at all.
+      healthInfo,
       callbacks: {
         // onComplete fires on a genuine 'done', even if some individual
         // nights had problems (those are reported separately via onError
@@ -138,9 +146,13 @@ async function syncNewNightsFromOneDrive(oneDriveBasePath) {
 // date/noUsage/startHour/usage, all present on these raw rows, so there's
 // no need to replicate App.jsx's tag-enrichment logic in this background
 // context.
+// AIRTRACE-FEATURE: now returns what it actually did (previously void) -
+// the caller folds this into the same Import History entry as the CPAP
+// sync below, instead of its outcome only ever being visible as a
+// timestamp on the Settings screen.
 async function syncHealthDataFromOneDrive(oneDriveBasePath) {
   const result = await fetchLatestHealthExport(oneDriveBasePath)
-  if (!result) return
+  if (!result) return { exportFound: false, matched: [], weightAdded: 0 }
   const nights = await getAllSummaries()
   const matched = matchHealthDataToNights(result.parsed, nights)
   await Promise.all(Object.entries(matched).map(([date, entry]) =>
@@ -156,12 +168,20 @@ async function syncHealthDataFromOneDrive(oneDriveBasePath) {
   // array and silently drop whichever side's readings didn't make it into
   // the other's write. updateMeta makes the read+write one atomic
   // transaction instead.
+  let weightAdded = 0
   if (result.parsed.weightReadings.length) {
     await updateMeta('weightReadings', (existing) => {
-      const byTs = new Map([...(existing || []), ...result.parsed.weightReadings].map((r) => [r.ts, r]))
-      return [...byTs.values()].sort((a, b) => a.ts - b.ts)
+      const before = existing || []
+      const byTs = new Map([...before, ...result.parsed.weightReadings].map((r) => [r.ts, r]))
+      const merged = [...byTs.values()].sort((a, b) => a.ts - b.ts)
+      // Computed inside the updater (not via a separate getMeta before/after)
+      // so this count reflects exactly what THIS transaction added, immune
+      // to another concurrent writer changing the array in between.
+      weightAdded = merged.length - before.length
+      return merged
     })
   }
+  return { exportFound: true, matched: Object.keys(matched), weightAdded }
 }
 
 // AIRTRACE-FIX: two near-simultaneous callers (App.jsx's mount effect and
@@ -252,6 +272,47 @@ async function runAutoSync({ oneDriveSyncEnabled, oneDriveBasePath }) {
   // AIRTRACE-FEATURE: reported back to the caller (App.jsx) so it knows
   // whether to tell useStoredNights to refresh - see this function's own
   // return statement below for why that matters.
+  // AIRTRACE-FEATURE: moved ahead of the CPAP sync below (was after it) so
+  // its outcome is already known by the time that sync writes its own
+  // Import History entry, and can be folded into the same row - see
+  // syncNewNightsFromOneDrive's own healthInfo comment. Each step's gating
+  // is still entirely independent (own cooldown, own enabled check), so
+  // this reorder doesn't change whether either one runs, only what the
+  // CPAP sync's history entry can say about Health once both have run.
+  let healthInfo = null
+  if (!(await withinCooldown('lastHealthAutoSyncAt', SYNC_COOLDOWN_MS))) {
+    await setMeta('lastHealthAutoSyncAt', new Date().toISOString())
+    try {
+      healthInfo = await syncHealthDataFromOneDrive(oneDriveBasePath)
+      // Same "attempt vs. success" distinction as lastOneDriveSyncAt/
+      // lastOneDriveSyncSuccessAt above - lastHealthAutoSyncAt alone is
+      // stamped on every attempt (needed for the cooldown), so Settings'
+      // own "last synced" label needs a separate field that only moves on
+      // a genuine success, or it could read "synced just now" on an
+      // attempt that actually failed.
+      await setMeta('lastHealthAutoSyncSuccessAt', new Date().toISOString())
+      await setMeta('lastHealthAutoSyncError', null)
+    } catch (err) {
+      // Same "record it somewhere Settings can show, don't interrupt app
+      // open" stance as the CPAP sync's own error handling below.
+      console.error('Auto-sync of Health data from OneDrive failed:', err)
+      // AIRTRACE-FIX: MSAL's own block_iframe_reload was showing its raw,
+      // technical message here ("block_iframe_reload: See
+      // https://aka.ms/msal.js.errors#block_iframe_reload for details") -
+      // a known, harmless, self-correcting condition (the hidden
+      // silent-refresh iframe re-mounting the whole app, which MSAL blocks
+      // to prevent a redirect loop - see graphClient.js/msalConfig.js's own
+      // notes), not a real failure worth alarming the user with raw SDK
+      // text. Every other error still shows its real message unchanged, so
+      // a genuinely new problem is never hidden behind reassuring copy.
+      const friendly = err.errorCode === 'block_iframe_reload' || err.message?.startsWith('block_iframe_reload')
+        ? 'An automatic import delay has occurred - this will clear itself on next retry.'
+        : (err.message || String(err))
+      await setMeta('lastHealthAutoSyncError', friendly)
+      healthInfo = { exportFound: false, matched: [], weightAdded: 0, error: friendly }
+    }
+  }
+
   let nightsAdded = 0
   if (!foundNightsToday && (justSignedIn || !(await withinCooldown('lastOneDriveSyncAt', SYNC_COOLDOWN_MS)))) {
     // Stamped before the attempt, not after - closes a real (if narrow)
@@ -260,7 +321,7 @@ async function runAutoSync({ oneDriveSyncEnabled, oneDriveBasePath }) {
     // on outcome" reasoning above.
     await setMeta('lastOneDriveSyncAt', new Date().toISOString())
     try {
-      nightsAdded = await syncNewNightsFromOneDrive(oneDriveBasePath)
+      nightsAdded = await syncNewNightsFromOneDrive(oneDriveBasePath, healthInfo)
       // AIRTRACE-FIX: lastOneDriveSyncAt (above) is stamped on every
       // attempt, success or failure - that's deliberate, the cooldown
       // needs it. But Settings' own "Last auto-synced" label was reading
@@ -283,42 +344,6 @@ async function runAutoSync({ oneDriveSyncEnabled, oneDriveBasePath }) {
       // nobody's watching.
       console.error('Auto-sync from OneDrive failed:', err)
       await setMeta('lastOneDriveSyncError', err.message || String(err))
-    }
-  }
-
-  // Own independent cooldown, not shared with lastOneDriveSyncAt above -
-  // this is a completely separate Graph list+download against a different
-  // folder, for a different purpose, and shouldn't gate (or be gated by)
-  // the CPAP sync's own timing.
-  if (!(await withinCooldown('lastHealthAutoSyncAt', SYNC_COOLDOWN_MS))) {
-    await setMeta('lastHealthAutoSyncAt', new Date().toISOString())
-    try {
-      await syncHealthDataFromOneDrive(oneDriveBasePath)
-      // Same "attempt vs. success" distinction as lastOneDriveSyncAt/
-      // lastOneDriveSyncSuccessAt above - lastHealthAutoSyncAt alone is
-      // stamped on every attempt (needed for the cooldown), so Settings'
-      // own "last synced" label needs a separate field that only moves on
-      // a genuine success, or it could read "synced just now" on an
-      // attempt that actually failed.
-      await setMeta('lastHealthAutoSyncSuccessAt', new Date().toISOString())
-      await setMeta('lastHealthAutoSyncError', null)
-    } catch (err) {
-      // Same "record it somewhere Settings can show, don't interrupt app
-      // open" stance as the CPAP sync's own error handling above.
-      console.error('Auto-sync of Health data from OneDrive failed:', err)
-      // AIRTRACE-FIX: MSAL's own block_iframe_reload was showing its raw,
-      // technical message here ("block_iframe_reload: See
-      // https://aka.ms/msal.js.errors#block_iframe_reload for details") -
-      // a known, harmless, self-correcting condition (the hidden
-      // silent-refresh iframe re-mounting the whole app, which MSAL blocks
-      // to prevent a redirect loop - see graphClient.js/msalConfig.js's own
-      // notes), not a real failure worth alarming the user with raw SDK
-      // text. Every other error still shows its real message unchanged, so
-      // a genuinely new problem is never hidden behind reassuring copy.
-      const friendly = err.errorCode === 'block_iframe_reload' || err.message?.startsWith('block_iframe_reload')
-        ? 'An automatic import delay has occurred - this will clear itself on next retry.'
-        : (err.message || String(err))
-      await setMeta('lastHealthAutoSyncError', friendly)
     }
   }
 

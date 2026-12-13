@@ -18,7 +18,7 @@ import { getMeta, setMeta, updateMeta } from '../db/meta.js'
 import { toDateStr } from '../utils/dates.js'
 import { computeRetentionCutoff } from '../utils/retentionWindow.js'
 
-export async function runImportPipeline(files, { sourceLabel = 'the selected folder', source, automatic = false, callbacks = {} } = {}) {
+export async function runImportPipeline(files, { sourceLabel = 'the selected folder', source, automatic = false, healthInfo = null, callbacks = {} } = {}) {
   const {
     onError,              // (message) => void
     onStageChange,        // (stage) => void - 'reading'|'summaries'|'waveform'|'pruning'|'done'|'idle'
@@ -68,6 +68,15 @@ export async function runImportPipeline(files, { sourceLabel = 'the selected fol
   onWorkerReady?.(worker)
 
   let summaries = null
+  // AIRTRACE-FEATURE: which nights actually got added, plus which of the
+  // four file kinds each one had - previously only a bare count survived
+  // past this point, so Import History could never say which night it was
+  // even talking about, let alone whether e.g. a CSL file was missing for
+  // it. Keyed from inWindowFolders (what was actually sent to the worker),
+  // not the full nightFolders, since only an in-window date can ever
+  // appear in a nightResult below.
+  const folderByDate = new Map(inWindowFolders.map((f) => [f.date, f.files]))
+  const addedDates = []
 
   // Deliberately NOT awaited to full completion - this function's own
   // returned promise resolves right after postMessage below, same as the
@@ -95,6 +104,7 @@ export async function runImportPipeline(files, { sourceLabel = 'the selected fol
       // memory for the whole import - this is what actually fixes the
       // memory-pressure crash, not just the retention-window filter above.
       await upsertDetail([{ date: msg.date, ...msg.night }])
+      addedDates.push(msg.date)
       return
     }
     if (msg.type === 'error') {
@@ -133,6 +143,17 @@ export async function runImportPipeline(files, { sourceLabel = 'the selected fol
       const foldersFound = nightFolders.length + incompleteFolders.length
       const record = { date: dateStr, nightsAdded: msg.addedCount, pruned, duration: durationStr, foldersFound }
 
+      // AIRTRACE-FEATURE: each added night's own date plus which of the
+      // four tracked file kinds it actually had - SAD is deliberately never
+      // included, since groupImportFiles never looks for it at all (see
+      // CLAUDE.md: not used anywhere in this app's design), and showing a
+      // chip the parser never actually checked would be dishonest, not
+      // just unused.
+      const nightsAddedDetail = addedDates.map((date) => {
+        const nightFiles = folderByDate.get(date) || {}
+        return { date, files: ['brp', 'pld', 'eve', 'csl'].filter((k) => !!nightFiles[k]) }
+      })
+
       // AIRTRACE-FIX: this used to be getMeta('importHistory') then a
       // separate setMeta - two independent IndexedDB operations with
       // nothing tying them together. Confirmed live as real, permanent
@@ -147,7 +168,14 @@ export async function runImportPipeline(files, { sourceLabel = 'the selected fol
       // on this origin - the second caller's read is guaranteed to see
       // the first caller's already-committed write, not a stale copy.
       const newHistory = await updateMeta('importHistory', (existing) =>
-        [{ date: dateStr, nights: `${msg.addedCount} night${msg.addedCount === 1 ? '' : 's'}`, automatic }, ...(existing || [])])
+        [{
+          date: dateStr,
+          nights: `${msg.addedCount} night${msg.addedCount === 1 ? '' : 's'}`,
+          automatic,
+          source,
+          nightsAddedDetail,
+          healthInfo,
+        }, ...(existing || [])])
 
       await setMeta('lastImport', record)
       onComplete?.(record, newHistory)
