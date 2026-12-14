@@ -14,7 +14,7 @@ import { useNightDetail } from '../db/detail.js'
 import { getMeta } from '../db/meta.js'
 import { formatDuration, formatClock, formatDurationSec } from '../utils/dates'
 
-export function TodayScreen({ nights, onNavigate, onSelectNight, targets, equipment, untaggedDates, onOpenTagEntry, onOpenImport, onOpenSettings, tagsEnabled = true }) {
+export function TodayScreen({ nights, onNavigate, onSelectNight, targets, equipment, untaggedDates, onOpenTagEntry, onOpenImport, onOpenSettings, tagsEnabled = true, oneDriveSyncEnabled = false }) {
   const last = nights[nights.length - 1]
   const prev = nights[nights.length - 2]
   // Same useNightDetail hook Night View uses (db/detail.js) — "last
@@ -45,7 +45,7 @@ export function TodayScreen({ nights, onNavigate, onSelectNight, targets, equipm
   const [lastOneDriveBackupPush, setLastOneDriveBackupPush] = useState(null)
   useEffect(() => { getMeta('lastBackupExport').then((v) => v && setLastBackupExport(v)) }, [])
   useEffect(() => { getMeta('lastOneDriveBackupPush').then((v) => v && setLastOneDriveBackupPush(v)) }, [])
-  const insight = getPrimaryInsight(nights, targets, equipment, lastBackupExport, lastOneDriveBackupPush)
+  const insight = getPrimaryInsight(nights, targets, equipment, lastBackupExport, lastOneDriveBackupPush, oneDriveSyncEnabled)
   const setPressure = currentSetPressure(nights, EQUIPMENT.fixedPressure)
   // prevVal == null means "no previous night to compare" (already
   // guarded separately at each call site below) or "no previous data at

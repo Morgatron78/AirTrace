@@ -335,7 +335,7 @@ export default function App() {
       </header>
 
       <main style={{ maxWidth: 448, margin: '0 auto', padding: '12px 18px 0' }}>
-        {tab === 'today' && <TodayScreen nights={nights} onNavigate={setTab} onSelectNight={goToNight} targets={targets} equipment={equipment} untaggedDates={untaggedDates} onOpenTagEntry={setTagEntryDate} onOpenImport={() => setShowImport(true)} onOpenSettings={() => setShowSettings(true)} tagsEnabled={tagsEnabled} />}
+        {tab === 'today' && <TodayScreen nights={nights} onNavigate={setTab} onSelectNight={goToNight} targets={targets} equipment={equipment} untaggedDates={untaggedDates} onOpenTagEntry={setTagEntryDate} onOpenImport={() => setShowImport(true)} onOpenSettings={() => setShowSettings(true)} tagsEnabled={tagsEnabled} oneDriveSyncEnabled={oneDriveSyncEnabled} />}
         {tab === 'trends' && <TrendsScreen nights={nights} onSelectNight={goToNight} targets={targets} profile={profile} weightUnit={weightUnit} tagsEnabled={tagsEnabled} />}
         {tab === 'stats' && <StatsScreen nights={nights} targets={targets} tagsEnabled={tagsEnabled} />}
         {tab === 'night' && <DrillDownScreen nights={nights} idx={nightIdx} setIdx={setNightIdx} targets={targets} onOpenTagEntry={setTagEntryDate}

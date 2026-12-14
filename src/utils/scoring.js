@@ -132,6 +132,11 @@ export const STREAK_FREEZES_PER_MONTH = 4
 // How long since the last backup export before Today's insight banner
 // nags about it — see getPrimaryInsight below.
 export const BACKUP_REMINDER_DAYS = 14
+
+// How late into the morning after a placeholder date before
+// getPrimaryInsight starts treating it as "overdue to import" — see that
+// function's own comment on why this exists at all.
+export const IMPORT_NAG_HOUR = 9
 export function computeStreak(nights, targets) {
   let streak = 0
   const freezesUsedByMonth = {} // 'YYYY-MM' -> count already spent
@@ -187,7 +192,7 @@ export function freezesUsedThisMonth(nights, targets) {
 
 // The single most relevant thing to surface right now — used for Today's
 // proactive banner. Insights itself shows the fuller list.
-export function getPrimaryInsight(nights, targets, equipment, lastBackupExport, lastOneDriveBackupPush) {
+export function getPrimaryInsight(nights, targets, equipment, lastBackupExport, lastOneDriveBackupPush, oneDriveSyncEnabled) {
   const last = nights[nights.length - 1]
   // Same fixes as InsightsScreen.jsx's own copies of this exact logic (a
   // separate implementation here, never got the same pass):
@@ -235,23 +240,47 @@ export function getPrimaryInsight(nights, targets, equipment, lastBackupExport, 
   // prompting the actual next step is far more useful, and takes priority
   // over everything else since it's blocking every other stat on the page.
   if (last.noUsage) {
-    return { icon: Upload, dot: `linear-gradient(135deg,${C.blue},${C.purple})`, title: 'No data imported for today yet', subtitle: "Import your SD card to see last night's results", target: 'import' }
-  }
-
-  // Tonight's own warning-triangle stats take priority — the banner should
-  // never say "nothing urgent" while a triangle is visible right below it.
-  // These route straight to last night's Drill-down, not the vaguer Insights tab.
-  if (isConcern('ahi', last, targets)) {
-    return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: "Last night's AHI was high", subtitle: `${last.ahi} events/hr — worth a look at what might have caused it`, target: 'night' }
-  }
-  if (isConcern('usage', last, targets)) {
-    return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Short night last night', subtitle: `Only ${formatDuration(last.usage)} of usage — under your ${targets.usage}-hour target`, target: 'night' }
-  }
-  if (isConcern('leak', last, targets)) {
-    return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'High leak last night', subtitle: `${last.leak} L/min — worth checking your mask seal`, target: 'night' }
-  }
-  if (isConcern('seal', last, targets)) {
-    return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Mask seal rated poor last night', subtitle: 'Worth checking cushion fit and headgear tension', target: 'night' }
+    // AIRTRACE-FIX: this used to fire the instant that date's placeholder
+    // existed, which (per the comment above) is from local noon of that
+    // same calendar day — hours before that night's session even starts.
+    // Confirmed live as a real problem: it showed "No data imported for
+    // today yet / Import your SD card to see last night's results" at
+    // 8:43pm, before the user had gone to bed — there was no "last
+    // night" yet for any card to have. Only start treating it as
+    // overdue once there's been a real chance for the session to
+    // happen AND for the card to be checked the next day, not the
+    // instant the empty placeholder appears.
+    const placeholderDate = new Date(`${last.date}T00:00:00`)
+    const importNagCutoff = new Date(placeholderDate.getFullYear(), placeholderDate.getMonth(), placeholderDate.getDate() + 1, IMPORT_NAG_HOUR)
+    if (new Date() >= importNagCutoff) {
+      return {
+        icon: Upload, dot: `linear-gradient(135deg,${C.blue},${C.purple})`, title: 'No data imported for today yet',
+        subtitle: oneDriveSyncEnabled ? "OneDrive syncs this automatically — or tap to check now" : "Import your SD card to see last night's results",
+        target: 'import',
+      }
+    }
+    // Before the cutoff, there's genuinely no "last night" yet to report
+    // on — fall through past every last-night-specific check below
+    // (AHI/usage/leak/seal all read straight from this same zeroed
+    // placeholder) to the trend/equipment/backup checks further down,
+    // which look at real historical data and stay valid regardless of
+    // whether tonight has happened yet.
+  } else {
+    // Tonight's own warning-triangle stats take priority — the banner should
+    // never say "nothing urgent" while a triangle is visible right below it.
+    // These route straight to last night's Drill-down, not the vaguer Insights tab.
+    if (isConcern('ahi', last, targets)) {
+      return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: "Last night's AHI was high", subtitle: `${last.ahi} events/hr — worth a look at what might have caused it`, target: 'night' }
+    }
+    if (isConcern('usage', last, targets)) {
+      return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Short night last night', subtitle: `Only ${formatDuration(last.usage)} of usage — under your ${targets.usage}-hour target`, target: 'night' }
+    }
+    if (isConcern('leak', last, targets)) {
+      return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'High leak last night', subtitle: `${last.leak} L/min — worth checking your mask seal`, target: 'night' }
+    }
+    if (isConcern('seal', last, targets)) {
+      return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Mask seal rated poor last night', subtitle: 'Worth checking cushion fit and headgear tension', target: 'night' }
+    }
   }
   if (trajDiff > 8) {
     return { icon: TrendingUp, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Trending in the wrong direction', subtitle: `AHI up ${Math.abs(trajDiff)}% over the last ${monthSecondHalf.length} nights vs the ${monthFirstHalf.length} before — worth a closer look`, target: 'trends' }
