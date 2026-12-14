@@ -43,12 +43,26 @@ function ThinProgressBar({ pct }) {
 // anywhere in this app's design"), so there's no real presence/absence to
 // show for it without adding detection logic purely for display.
 const FILE_KINDS = ['brp', 'pld', 'eve', 'csl']
-function FileKindChip({ kind, present }) {
+// Plain-language version of the real file table in CLAUDE.md - what each
+// kind actually holds, not just its ResMed filename suffix.
+const FILE_KIND_INFO = {
+  brp: { label: 'Flow & pressure', desc: 'Raw waveform channels — Flow and Press, 25 times a second. Powers the Flow/Pressure charts and the flow-drop analysis in each event’s detail popover.' },
+  pld: { label: 'Per-breath detail', desc: 'Leak, mask pressure, resp rate, tidal volume, minute vent, snore and flow limit — one sample every 2 seconds.' },
+  eve: { label: 'Events', desc: 'Apnea & hypopnea annotations — the type, time and duration of every Central Apnea, Obstructive Apnea and Hypopnea that night.' },
+  csl: { label: 'CSR events', desc: 'Cheyne-Stokes respiration annotations, tracked separately from ordinary apnea/hypopnea events. Usually empty on a night with no CSR — that’s normal, not missing data.' },
+}
+function FileKindChip({ kind, present, active, onClick }) {
   return (
-    <span className="font-display" style={{
-      display: 'inline-block', fontSize: 9.5, fontWeight: 700, padding: '2px 6px', borderRadius: 6, marginRight: 4,
-      background: present ? C.purple : T.bg, color: present ? '#EEEDFE' : T.muted,
-    }}>{kind.toUpperCase()}</span>
+    <button
+      className="font-display"
+      onClick={onClick}
+      style={{
+        display: 'inline-block', fontSize: 9.5, fontWeight: 700, padding: '2px 6px', borderRadius: 6, marginRight: 4,
+        border: active ? `1px solid ${present ? C.purple : T.muted}` : '1px solid transparent',
+        background: present ? C.purple : T.bg, color: present ? '#EEEDFE' : T.muted,
+        cursor: 'pointer', WebkitTapHighlightColor: 'transparent',
+      }}
+    >{kind.toUpperCase()}</button>
   )
 }
 
@@ -68,9 +82,12 @@ function healthSummaryText(healthInfo) {
 }
 function HistoryRowDetail({ h }) {
   const nights = h.nightsAddedDetail
+  // Keyed by "date|kind" so tapping a chip on one night doesn't also
+  // expand the same-lettered chip on a different night in the same row.
+  const [openChip, setOpenChip] = useState(null)
   return (
     <div>
-      {nights == null ? (
+      {h.cpapChecked === false ? null : nights == null ? (
         <div className="font-display" style={{ fontSize: 12, color: T.muted, padding: '4px 0' }}>Detail wasn't recorded for imports before this feature existed.</div>
       ) : nights.length === 0 ? (
         <div className="font-display" style={{ fontSize: 12, color: T.muted, padding: '4px 0' }}>No new nights found.</div>
@@ -81,8 +98,29 @@ function HistoryRowDetail({ h }) {
             <span className="font-display" style={{ fontSize: 12.5, fontWeight: 600, color: T.ink }}>{n.date}</span>
           </div>
           <div style={{ paddingLeft: 21 }}>
-            {FILE_KINDS.map((k) => <FileKindChip key={k} kind={k} present={n.files.includes(k)} />)}
+            {FILE_KINDS.map((k) => {
+              const chipKey = `${n.date}|${k}`
+              return (
+                <FileKindChip
+                  key={k}
+                  kind={k}
+                  present={n.files.includes(k)}
+                  active={openChip === chipKey}
+                  onClick={() => setOpenChip(openChip === chipKey ? null : chipKey)}
+                />
+              )
+            })}
           </div>
+          {openChip && openChip.startsWith(`${n.date}|`) && (() => {
+            const kind = openChip.split('|')[1]
+            const info = FILE_KIND_INFO[kind]
+            return (
+              <div style={{ margin: '6px 0 0 21px', padding: '7px 9px', borderRadius: 8, background: T.bg }}>
+                <div className="font-display" style={{ fontSize: 11.5, fontWeight: 700, color: T.ink, marginBottom: 2 }}>{kind.toUpperCase()} — {info.label}</div>
+                <div className="font-display" style={{ fontSize: 11.5, color: T.muted, lineHeight: 1.4 }}>{info.desc}</div>
+              </div>
+            )
+          })()}
         </div>
       ))}
       {h.healthInfo && (
@@ -245,6 +283,25 @@ export function ImportScreen({ onBack, nights, oneDriveSyncEnabled, oneDriveBase
       // lets them notice if the wrong export ever got picked.
       setHealthImportSummary(`Imported ${file.name} — matched ${dates.length} of ${eligible} nights in this export's date range.`)
       setHealthImportState('done')
+
+      // AIRTRACE-FIX: this manual import used to leave no trace anywhere
+      // past this component's own local state - closing the screen or
+      // reloading lost it completely, unlike every other import path
+      // (SD card, auto OneDrive sync, manual OneDrive sync), which all
+      // land in the same durable importHistory log. Folds into that same
+      // log instead of inventing a second one, with cpapChecked: false so
+      // HistoryRowDetail knows not to show CPAP-night messaging for an
+      // entry that never looked at CPAP data at all.
+      const dateStr = new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+      await updateMeta('importHistory', (existing) => [{
+        date: dateStr,
+        nights: `${dates.length} night${dates.length === 1 ? '' : 's'} matched`,
+        automatic: false,
+        source: 'health',
+        cpapChecked: false,
+        healthInfo: { exportFound: true, matched: dates, weightAdded: parsed.weightReadings.length },
+      }, ...(existing || [])])
+      setHistory(await getMeta('importHistory') || [])
     } catch (err) {
       setHealthImportError(err.message)
       setHealthImportState('error')
@@ -625,9 +682,9 @@ export function ImportScreen({ onBack, nights, oneDriveSyncEnabled, oneDriveBase
                         // field existed - falls back to the old Auto-or-
                         // nothing label rather than guessing which kind of
                         // manual import it was.
-                        const sourceTag = h.source === 'sd' ? 'SD card' : h.automatic ? 'Auto' : h.source === 'onedrive' ? 'Manual' : null
+                        const sourceTag = h.source === 'sd' ? 'SD card' : h.automatic ? 'Auto' : h.source === 'onedrive' ? 'Manual' : h.source === 'health' ? 'Health file' : null
                         return (
-                          <StatRow key={`${h.date}-${i}`} icon={Upload} iconColor={T.muted}
+                          <StatRow key={`${h.date}-${i}`} icon={h.source === 'health' ? HeartPulse : Upload} iconColor={h.source === 'health' ? C.pink : T.muted}
                             label={sourceTag ? <>{h.date} <span style={{ fontSize: 11, fontWeight: 500, color: T.muted }}>{sourceTag}</span></> : h.date}
                             value={h.nights} detail={<HistoryRowDetail h={h} />}
                             last={remaining === 0 && i === visibleHistory.length - 1} />
