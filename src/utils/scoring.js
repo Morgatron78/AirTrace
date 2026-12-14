@@ -133,10 +133,60 @@ export const STREAK_FREEZES_PER_MONTH = 4
 // nags about it — see getPrimaryInsight below.
 export const BACKUP_REMINDER_DAYS = 14
 
-// How late into the morning after a placeholder date before
-// getPrimaryInsight starts treating it as "overdue to import" — see that
-// function's own comment on why this exists at all.
+// How late into the morning after a placeholder date before it's treated
+// as "overdue to import" rather than "that night hasn't happened yet" —
+// see getEffectiveNights below for where this is actually applied.
 export const IMPORT_NAG_HOUR = 9
+
+// STR.edf's placeholder record for "today" exists from local noon of that
+// same calendar day (see CLAUDE.md on MaskOn/MaskOff's noon anchoring) —
+// hours before that night's own session even starts. So a trailing
+// noUsage night isn't necessarily "nothing happened"; for most of any
+// given day it just means "hasn't happened yet". True only while the
+// night it's for could still be ahead, or in progress, and there's been
+// no reasonable chance yet to import it the next morning.
+function isPendingPlaceholder(night) {
+  if (!night.noUsage) return false
+  const placeholderDate = new Date(`${night.date}T00:00:00`)
+  const cutoff = new Date(placeholderDate.getFullYear(), placeholderDate.getMonth(), placeholderDate.getDate() + 1, IMPORT_NAG_HOUR)
+  return new Date() < cutoff
+}
+
+// AIRTRACE-FIX: Today's whole card (score/event rings, every stat row and
+// its delta, "View full night detail") and its header date (App.jsx's
+// todayTitle) all used to key off nights[nights.length - 1] with no
+// further thought. Confirmed live as a real problem: for most of any
+// given day that's the placeholder above, not real data — "Usage down
+// 100%" was comparing a real completed night against an empty
+// placeholder, and the header made it look even more like a glitch:
+// today's real calendar date sitting right above someone else's results,
+// with nothing tying the two together.
+//
+// The night before that placeholder is genuinely "last night" from the
+// user's own perspective at any point before the cutoff above — a
+// session dated the 13th runs the evening of the 13th into the morning
+// of the 14th, so on the evening of the 14th, before anything's been
+// imported for it yet, the 13th's session really is the one that
+// happened most recently. Every caller that treated nights[nights.length
+// - 1] as "now" reads through this instead, so the header and the card
+// it sits above can never again show two different nights — "Today"
+// keeps meaning what it always has in this domain (MyAir, Oura, Whoop
+// all do the same thing): today's view of your most recently completed
+// night, not a literal claim about the calendar date of the data itself.
+//
+// Only ever peels the one trailing record, never further back: an
+// earlier night that's genuinely noUsage (travelled without the machine,
+// etc.) is real, already-reviewable data and stays exactly as before —
+// this is specifically about the single night that hasn't happened yet,
+// not a general "skip past any gap" rule. Guarded against nights.length
+// <= 1 so a brand-new install's very first placeholder (nothing to fall
+// back to) renders as-is rather than producing an empty array.
+export function getEffectiveNights(nights) {
+  if (nights.length > 1 && isPendingPlaceholder(nights[nights.length - 1])) {
+    return nights.slice(0, -1)
+  }
+  return nights
+}
 export function computeStreak(nights, targets) {
   let streak = 0
   const freezesUsedByMonth = {} // 'YYYY-MM' -> count already spent
@@ -230,57 +280,34 @@ export function getPrimaryInsight(nights, targets, equipment, lastBackupExport, 
   const headgearDays = daysAgo(equipment.headgearWashed)
   const filterDays = daysAgo(equipment.filterChanged)
 
-  // last.noUsage doesn't only mean "you skipped a night" — STR.edf's own
-  // last record is always a not-yet-populated placeholder for today until
-  // the next import, so this is the everyday state of the app on any day
-  // before that day's card has been imported, not a one-time first-run
-  // edge case. Surfacing "Short night — 0h 0m of usage" here would be
-  // actively misleading (there's no real night to judge yet, and every
-  // one of last night's own stats is a zeroed placeholder, not data) —
-  // prompting the actual next step is far more useful, and takes priority
-  // over everything else since it's blocking every other stat on the page.
+  // AIRTRACE-FIX: this function now expects the caller to have already
+  // run `nights` through getEffectiveNights (TodayScreen does) — so by
+  // the time `last` is noUsage here, it's never still-pending (that case
+  // was already peeled off upstream), only a genuinely overdue placeholder
+  // or a real confirmed skipped night. Both get the same "go check it"
+  // treatment, which is correct for either: a real skip is just as much
+  // "nothing to show you here" as an overdue import is.
   if (last.noUsage) {
-    // AIRTRACE-FIX: this used to fire the instant that date's placeholder
-    // existed, which (per the comment above) is from local noon of that
-    // same calendar day — hours before that night's session even starts.
-    // Confirmed live as a real problem: it showed "No data imported for
-    // today yet / Import your SD card to see last night's results" at
-    // 8:43pm, before the user had gone to bed — there was no "last
-    // night" yet for any card to have. Only start treating it as
-    // overdue once there's been a real chance for the session to
-    // happen AND for the card to be checked the next day, not the
-    // instant the empty placeholder appears.
-    const placeholderDate = new Date(`${last.date}T00:00:00`)
-    const importNagCutoff = new Date(placeholderDate.getFullYear(), placeholderDate.getMonth(), placeholderDate.getDate() + 1, IMPORT_NAG_HOUR)
-    if (new Date() >= importNagCutoff) {
-      return {
-        icon: Upload, dot: `linear-gradient(135deg,${C.blue},${C.purple})`, title: 'No data imported for today yet',
-        subtitle: oneDriveSyncEnabled ? "OneDrive syncs this automatically — or tap to check now" : "Import your SD card to see last night's results",
-        target: 'import',
-      }
+    return {
+      icon: Upload, dot: `linear-gradient(135deg,${C.blue},${C.purple})`, title: 'No data imported for today yet',
+      subtitle: oneDriveSyncEnabled ? "OneDrive syncs this automatically — or tap to check now" : "Import your SD card to see last night's results",
+      target: 'import',
     }
-    // Before the cutoff, there's genuinely no "last night" yet to report
-    // on — fall through past every last-night-specific check below
-    // (AHI/usage/leak/seal all read straight from this same zeroed
-    // placeholder) to the trend/equipment/backup checks further down,
-    // which look at real historical data and stay valid regardless of
-    // whether tonight has happened yet.
-  } else {
-    // Tonight's own warning-triangle stats take priority — the banner should
-    // never say "nothing urgent" while a triangle is visible right below it.
-    // These route straight to last night's Drill-down, not the vaguer Insights tab.
-    if (isConcern('ahi', last, targets)) {
-      return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: "Last night's AHI was high", subtitle: `${last.ahi} events/hr — worth a look at what might have caused it`, target: 'night' }
-    }
-    if (isConcern('usage', last, targets)) {
-      return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Short night last night', subtitle: `Only ${formatDuration(last.usage)} of usage — under your ${targets.usage}-hour target`, target: 'night' }
-    }
-    if (isConcern('leak', last, targets)) {
-      return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'High leak last night', subtitle: `${last.leak} L/min — worth checking your mask seal`, target: 'night' }
-    }
-    if (isConcern('seal', last, targets)) {
-      return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Mask seal rated poor last night', subtitle: 'Worth checking cushion fit and headgear tension', target: 'night' }
-    }
+  }
+  // Tonight's own warning-triangle stats take priority — the banner should
+  // never say "nothing urgent" while a triangle is visible right below it.
+  // These route straight to last night's Drill-down, not the vaguer Insights tab.
+  if (isConcern('ahi', last, targets)) {
+    return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: "Last night's AHI was high", subtitle: `${last.ahi} events/hr — worth a look at what might have caused it`, target: 'night' }
+  }
+  if (isConcern('usage', last, targets)) {
+    return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Short night last night', subtitle: `Only ${formatDuration(last.usage)} of usage — under your ${targets.usage}-hour target`, target: 'night' }
+  }
+  if (isConcern('leak', last, targets)) {
+    return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'High leak last night', subtitle: `${last.leak} L/min — worth checking your mask seal`, target: 'night' }
+  }
+  if (isConcern('seal', last, targets)) {
+    return { icon: TriangleAlert, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Mask seal rated poor last night', subtitle: 'Worth checking cushion fit and headgear tension', target: 'night' }
   }
   if (trajDiff > 8) {
     return { icon: TrendingUp, dot: `linear-gradient(135deg,${C.orange},${C.red})`, title: 'Trending in the wrong direction', subtitle: `AHI up ${Math.abs(trajDiff)}% over the last ${monthSecondHalf.length} nights vs the ${monthFirstHalf.length} before — worth a closer look`, target: 'trends' }

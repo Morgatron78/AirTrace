@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Clock, Activity, Gauge, LockKeyhole, PowerOff, Moon, ChevronRight, Sparkles, Flame, Pencil } from 'lucide-react'
 import { T, C } from '../constants/theme'
 import { EQUIPMENT } from '../constants/equipment'
-import { computeStreak, currentSetPressure, getPrimaryInsight, isConcern } from '../utils/scoring'
+import { computeStreak, currentSetPressure, getEffectiveNights, getPrimaryInsight, isConcern } from '../utils/scoring'
 import { NavCard } from '../components/NavCard'
 import { ScoreRing } from '../components/ScoreRing'
 import { EventRing } from '../components/EventRing'
@@ -15,8 +15,17 @@ import { getMeta } from '../db/meta.js'
 import { formatDuration, formatClock, formatDurationSec } from '../utils/dates'
 
 export function TodayScreen({ nights, onNavigate, onSelectNight, targets, equipment, untaggedDates, onOpenTagEntry, onOpenImport, onOpenSettings, tagsEnabled = true, oneDriveSyncEnabled = false }) {
-  const last = nights[nights.length - 1]
-  const prev = nights[nights.length - 2]
+  // getEffectiveNights peels off a still-pending "today" placeholder (see
+  // its own comment in scoring.js) so this whole card — rings, stat rows,
+  // deltas, the "View full night detail" button, and getPrimaryInsight's
+  // own banner below — all describe the same real night as the header
+  // above them (App.jsx's own todayTitle runs through the same function).
+  // `last`/`prev` stay real elements of the original `nights` array (the
+  // slice doesn't clone), so nights.indexOf(last) below still finds the
+  // right index for navigation even when a trailing placeholder was peeled.
+  const effectiveNights = getEffectiveNights(nights)
+  const last = effectiveNights[effectiveNights.length - 1]
+  const prev = effectiveNights[effectiveNights.length - 2]
   // Same useNightDetail hook Night View uses (db/detail.js) — "last
   // night" is always inside the last-90-used-nights waveform-detail
   // retention window, so detailStatus here should realistically only
@@ -32,8 +41,18 @@ export function TodayScreen({ nights, onNavigate, onSelectNight, targets, equipm
   const timeInApneaSec = lastDetail?.timeInApneaSec ?? 0
   const prevTimeInApneaSec = prevDetail ? (prevDetail.timeInApneaSec ?? 0) : null
   const apneaPct = (timeInApneaSec / (last.usage * 3600)) * 100
+  // Deliberately the raw `nights`, not effectiveNights — this is a literal
+  // calendar strip, not a status view, so today's own dot should still
+  // show as empty/pending here even while the big card above shows last
+  // night. A different question ("what does my week look like") than the
+  // card's ("how did I sleep most recently").
   const week = nights.slice(-7)
-  const streak = computeStreak(nights, targets)
+  // AIRTRACE-FIX: this used to walk the raw `nights`, so a still-pending
+  // placeholder for today silently consumed one of the month's 4 streak
+  // freezes (or broke the streak outright) every single evening before
+  // the card was even checked — for a night that hadn't happened yet.
+  // Same root cause as the card above, same fix.
+  const streak = computeStreak(effectiveNights, targets)
   // Same screen-local read-on-mount pattern SettingsScreen already uses
   // for these two meta keys — nothing else needs them threaded through
   // App.jsx. Both a manual export and an automatic OneDrive push count as
@@ -45,7 +64,7 @@ export function TodayScreen({ nights, onNavigate, onSelectNight, targets, equipm
   const [lastOneDriveBackupPush, setLastOneDriveBackupPush] = useState(null)
   useEffect(() => { getMeta('lastBackupExport').then((v) => v && setLastBackupExport(v)) }, [])
   useEffect(() => { getMeta('lastOneDriveBackupPush').then((v) => v && setLastOneDriveBackupPush(v)) }, [])
-  const insight = getPrimaryInsight(nights, targets, equipment, lastBackupExport, lastOneDriveBackupPush, oneDriveSyncEnabled)
+  const insight = getPrimaryInsight(effectiveNights, targets, equipment, lastBackupExport, lastOneDriveBackupPush, oneDriveSyncEnabled)
   const setPressure = currentSetPressure(nights, EQUIPMENT.fixedPressure)
   // prevVal == null means "no previous night to compare" (already
   // guarded separately at each call site below) or "no previous data at
@@ -63,7 +82,7 @@ export function TodayScreen({ nights, onNavigate, onSelectNight, targets, equipm
     return Math.round(((curr - prevVal) / prevVal) * 100)
   }
   const goToInsight = () => (
-    insight.target === 'night' ? onSelectNight(nights.length - 1) :
+    insight.target === 'night' ? onSelectNight(nights.indexOf(last)) :
     insight.target === 'import' ? onOpenImport() :
     // Settings is its own App.jsx-level overlay (showSettings), not one
     // of the bottom-tab targets onNavigate/setTab already understands —
@@ -115,7 +134,7 @@ export function TodayScreen({ nights, onNavigate, onSelectNight, targets, equipm
               ? "Total time spent within a scored obstructive or central apnea event tonight — a duration-based view alongside AHI's per-hour count. Hypopnea isn't included, matching OSCAR's own 'Total time in apnoea' convention."
               : "Per-event detail isn't stored for this night yet — the AHI above comes from your device's own permanent nightly summary, so it's still accurate regardless."} />
         </div>
-        <button onClick={() => onSelectNight(nights.length - 1)} style={{
+        <button onClick={() => onSelectNight(nights.indexOf(last))} style={{
           display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, width: '100%',
           marginTop: 16, height: 44, borderRadius: 14, background: T.bg,
         }}>

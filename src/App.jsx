@@ -4,6 +4,7 @@ import { T, C, applyTheme } from './constants/theme'
 import { EQUIPMENT, DEFAULT_TARGETS } from './constants/equipment'
 import { useStoredNights } from './db/useStoredNights.js'
 import { getMeta, setMeta } from './db/meta.js'
+import { getEffectiveNights } from './utils/scoring.js'
 import { getUntaggedDates, toDateStr, computeNightTags } from './utils/nagLogic.js'
 import { maybeAutoSyncFromOneDrive } from './onedrive/autoSync.js'
 import { SplashScreen } from './screens/SplashScreen'
@@ -268,8 +269,12 @@ export default function App() {
   ]
   // Derived from the actual last night's date rather than hardcoded — the
   // real data is anchored to whatever the device actually recorded, so a
-  // fixed string here would silently drift out of sync with it.
-  const lastNight = nights[nights.length - 1]
+  // fixed string here would silently drift out of sync with it. Runs
+  // through getEffectiveNights for the same reason TodayScreen's own card
+  // does (see that function's own comment) — otherwise this header could
+  // show a different night than the card sitting right below it.
+  const effectiveNights = getEffectiveNights(nights)
+  const lastNight = effectiveNights[effectiveNights.length - 1]
   const todayTitle = lastNight
     ? new Date(`${lastNight.date}T00:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })
     : ''
